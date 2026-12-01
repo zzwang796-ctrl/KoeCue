@@ -1,0 +1,1130 @@
+<ui:FluentWindow
+  x:Class="SubtitleForge.MainWindow"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+  Title="SubtitleForge"
+  Icon="Assets/SubtitleForge.ico"
+  Width="1440"
+  Height="850"
+  MinWidth="1140"
+  MinHeight="680"
+  ExtendsContentIntoTitleBar="True"
+  WindowStartupLocation="CenterScreen"
+  Background="{DynamicResource Canvas}"
+  Foreground="{DynamicResource Ink}"
+  FontFamily="Segoe UI, Microsoft YaHei UI"
+  FontSize="14"
+  UseLayoutRounding="True"
+  SnapsToDevicePixels="True"
+  AllowDrop="True"
+  Drop="DropFiles"
+  PreviewKeyDown="WindowKeyDown">
+
+  <!-- 窗口资源与快捷键 -->
+  <ui:FluentWindow.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="EditorTheme.xaml"/>
+        <ResourceDictionary Source="WorkspaceTheme.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
+      <ContextMenu x:Key="CueRowMenu" Opened="OpenCueMenu">
+        <MenuItem Header="重新翻译此行" Tag="Translate" Click="RetranslateRow"/>
+        <Separator/>
+        <MenuItem Header="回听此行" Tag="Listen" Click="ListenToCue"/>
+        <MenuItem Header="重新识别原文" Tag="Recognize" Click="RecognizeCue"/>
+        <MenuItem Header="调整时间…" Click="EditTiming"/>
+        <Separator/>
+        <MenuItem Header="删除此行" Click="RemoveCue"/>
+      </ContextMenu>
+      <ContextMenu x:Key="LibraryProjectMenu">
+        <MenuItem Header="加入或移到系列…" Click="MoveLibraryProject"/>
+        <MenuItem Header="编辑集数…" Click="EditLibraryEpisode" IsEnabled="{Binding InSeries}"/>
+        <MenuItem Header="移出系列" Click="RemoveLibraryEpisode" IsEnabled="{Binding InSeries}"/>
+      </ContextMenu>
+    </ResourceDictionary>
+  </ui:FluentWindow.Resources>
+  <ui:FluentWindow.InputBindings>
+    <KeyBinding Gesture="Ctrl+S" Command="ApplicationCommands.Save"/>
+    <KeyBinding Gesture="Ctrl+Z" Command="ApplicationCommands.Undo"/>
+    <KeyBinding Gesture="Ctrl+Y" Command="ApplicationCommands.Redo"/>
+  </ui:FluentWindow.InputBindings>
+  <ui:FluentWindow.CommandBindings>
+    <CommandBinding Command="ApplicationCommands.Save" Executed="SaveCommand"/>
+    <CommandBinding Command="ApplicationCommands.Undo" Executed="UndoCommand"/>
+    <CommandBinding Command="ApplicationCommands.Redo" Executed="RedoCommand"/>
+  </ui:FluentWindow.CommandBindings>
+
+  <!-- 主窗口布局 -->
+  <DockPanel>
+    <ui:TitleBar x:Name="WorkspaceTitleBar" DockPanel.Dock="Top" Height="36" Title="SubtitleForge"
+                 Background="{StaticResource Deck}" CloseWindowByDoubleClickOnIcon="True">
+      <ui:TitleBar.Icon>
+        <ui:ImageIcon Source="/SubtitleForge;component/Assets/SubtitleForge.ico"/>
+      </ui:TitleBar.Icon>
+    </ui:TitleBar>
+  <Grid Background="{StaticResource Canvas}">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="186"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+    <DockPanel Background="#172633" LastChildFill="True">
+      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="16,23,10,32">
+        <Image Width="29" Height="29" Stretch="Uniform" Source="/SubtitleForge;component/Assets/SubtitleForge-Sidebar.png"/>
+        <TextBlock Text="SubtitleForge" Margin="9,0,0,0" VerticalAlignment="Center" FontWeight="Bold" Foreground="White" FontSize="16"/>
+      </StackPanel>
+      <StackPanel DockPanel.Dock="Bottom" Margin="12,0,12,20">
+        <RadioButton x:Name="SettingsNav" Content="设置" Tag="Settings" GroupName="Workspace" Click="NavigateWorkspace" Style="{StaticResource WorkspaceNav}"/>
+        <Border Background="#3B4A57" Height="1" Margin="9,9,9,14"/>
+        <TextBlock Text="本地工作区" Foreground="#B4C5D7" FontSize="12" Margin="13,0"/>
+      </StackPanel>
+      <StackPanel Margin="12,0">
+        <RadioButton x:Name="LibraryNav" Content="作品库" Tag="Library" GroupName="Workspace" IsChecked="True" Click="NavigateWorkspace" Style="{StaticResource WorkspaceNav}"/>
+        <RadioButton x:Name="EditorNav" Content="制作" Tag="Editor" GroupName="Workspace" Click="NavigateWorkspace" Style="{StaticResource WorkspaceNav}"/>
+        <RadioButton x:Name="TasksNav" Tag="Tasks" GroupName="Workspace" Click="NavigateWorkspace" Style="{StaticResource WorkspaceNav}" AutomationProperties.Name="任务" Checked="TasksNav_Checked">
+          <DockPanel>
+            <TextBlock Text="任务"/>
+            <Border x:Name="TaskBadge" DockPanel.Dock="Right" HorizontalAlignment="Right" Background="#354D66" CornerRadius="7" Padding="6,0" Visibility="Collapsed">
+              <TextBlock Text="1" FontSize="12"/>
+            </Border>
+          </DockPanel>
+        </RadioButton>
+      </StackPanel>
+    </DockPanel>
+    <DockPanel Grid.Column="1">
+      <Border DockPanel.Dock="Top" Height="49" Padding="27,0" Background="{StaticResource Deck}" BorderBrush="{StaticResource Rule}" BorderThickness="0,0,0,1">
+        <TextBlock VerticalAlignment="Center" Foreground="{StaticResource Quiet}" FontSize="13">
+          <Run Text="工作区 / "/><Run x:Name="WorkspaceLocation" Text="作品库" Foreground="{StaticResource Ink}" FontWeight="SemiBold"/>
+        </TextBlock>
+      </Border>
+      <Grid>
+        <ScrollViewer x:Name="LibraryPage" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="34,24,34,24">
+            <DockPanel Margin="0,0,0,22">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:Button x:Name="NewLibrarySeriesButton" Content="新建系列" Click="CreateLibrarySeries" Style="{StaticResource WorkspaceButton}" Margin="0,0,9,0"/>
+                <ui:Button Content="打开项目…" Icon="{ui:SymbolIcon FolderOpen24}" Click="OpenProjectClick" Style="{StaticResource WorkspaceButton}" Margin="0,0,9,0"/>
+                <ui:Button x:Name="NewProjectButton" Content="新建项目" Icon="{ui:SymbolIcon Add24}" Click="NewWorkspaceProject" Appearance="Primary" Style="{StaticResource WorkspaceButton}"/>
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="作品库" Style="{StaticResource WorkspaceHeading}"/>
+                                    <TextBlock Style="{StaticResource WorkspaceHint}" Margin="0,6,0,0"><Run Language="zh-cn" Text="在这里可以自由查看已保存的项目"/></TextBlock>
+                                </StackPanel>
+            </DockPanel>
+            <Border x:Name="LibrarySeriesDetail" Style="{StaticResource WorkspacePanel}" Visibility="Collapsed" Padding="16" Margin="0,0,0,18">
+              <StackPanel>
+                <ui:Button x:Name="BackFromLibrarySeriesButton" Content="返回作品库" Click="BackFromLibrarySeries"
+                           Style="{StaticResource WorkspaceButton}" HorizontalAlignment="Left" Margin="0,0,0,12"/>
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <ui:Button x:Name="AddLibrarySeriesProjectsButton" Content="添加项目" Click="AddLibrarySeriesProjects" Appearance="Primary" Style="{StaticResource WorkspaceButton}"/>
+                    <ui:Button x:Name="RenameLibrarySeriesButton" Content="重命名" Click="RenameLibrarySeries" Style="{StaticResource WorkspaceButton}" Margin="8,0,0,0"/>
+                    <ui:Button Content="删除系列" Click="DeleteLibrarySeries" Style="{StaticResource WorkspaceButton}" Margin="8,0,0,0"/>
+                  </StackPanel>
+                  <StackPanel>
+                    <TextBlock x:Name="LibrarySeriesTitle" FontSize="27" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="LibrarySeriesSummary" Style="{StaticResource WorkspaceHint}" Margin="0,4,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+              </StackPanel>
+            </Border>
+            <Border x:Name="ResumeProject" Background="#DFE9F6" BorderBrush="#C6D7EB" BorderThickness="1" CornerRadius="10" Padding="13" Margin="0,0,0,21" Visibility="Collapsed">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="34*"/>
+                  <ColumnDefinition Width="66*"/>
+                </Grid.ColumnDefinitions>
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ProjectCover}" Height="186" IsTabStop="False"/>
+                <StackPanel Grid.Column="1" Margin="30,0,12,0" VerticalAlignment="Center">
+                  <TextBlock Text="上次编辑" Style="{StaticResource WorkspaceHint}"/>
+                  <TextBlock Text="{Binding Title}" FontSize="27" FontWeight="Bold" Margin="0,4,0,3" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding ResumeDetail}" Style="{StaticResource WorkspaceHint}" Margin="0,0,0,13"/>
+                  <ui:Button x:Name="ResumeProjectButton" Content="继续编辑" Icon="{ui:SymbolIcon Play24}" Click="OpenLibraryProject" Appearance="Primary" Style="{StaticResource WorkspaceButton}"/>
+                </StackPanel>
+              </Grid>
+            </Border>
+            <DockPanel Margin="0,0,0,10">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <ComboBox x:Name="LibraryView" MinWidth="116" Margin="0,0,8,0" SelectedIndex="0" SelectionChanged="FilterLibrary"
+                          AutomationProperties.Name="作品库视图" Style="{StaticResource DefaultComboBoxStyle}">
+                  <ComboBoxItem Content="按系列"/>
+                  <ComboBoxItem Content="全部项目"/>
+                </ComboBox>
+                <TextBox x:Name="LibrarySearch" MinWidth="160" Style="{StaticResource ProjectSearch}" TextChanged="FilterLibrary" AutomationProperties.Name="搜索系列或项目"/>
+                <ComboBox x:Name="LibraryFilter" Width="122" Margin="8,0,0,0" SelectedIndex="0" SelectionChanged="FilterLibrary" AutomationProperties.Name="按状态筛选" Style="{StaticResource DefaultComboBoxStyle}">
+                  <ComboBoxItem Content="所有状态"/>
+                  <ComboBoxItem Content="编辑中"/>
+                  <ComboBoxItem Content="已翻译"/>
+                  <ComboBoxItem Content="已导出 SRT"/>
+                </ComboBox>
+              </StackPanel>
+              <TextBlock x:Name="LibraryCount" Style="{StaticResource WorkspaceHint}" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBlock x:Name="LibrarySeriesNotice" Foreground="#8C421B" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
+            <StackPanel x:Name="LibrarySeriesSection" Visibility="Collapsed">
+              <TextBlock Text="系列" Style="{StaticResource WorkspaceSubhead}" Margin="0,6,0,9"/>
+              <ItemsControl x:Name="LibrarySeriesCards">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Button Style="{StaticResource ProjectCard}" Click="OpenLibrarySeries" AutomationProperties.Name="{Binding Name}">
+                      <StackPanel>
+                        <Grid Height="127" Background="#23394D" ClipToBounds="True">
+                          <ui:SymbolIcon Symbol="Folder24" FontSize="34" Foreground="#B6CDE6" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          <Image Source="{Binding CoverProject.Cover}" Stretch="UniformToFill"/>
+                        </Grid>
+                        <StackPanel Margin="11,9,11,10">
+                          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                          <TextBlock Text="{Binding EpisodeCount, StringFormat='已收录 {0} 集'}" Style="{StaticResource WorkspaceHint}" Margin="0,7,0,0"/>
+                        </StackPanel>
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+            <Border x:Name="LibraryEmpty" Style="{StaticResource WorkspacePanel}" Padding="24" Visibility="Collapsed">
+              <StackPanel HorizontalAlignment="Center">
+                <TextBlock x:Name="LibraryEmptyTitle" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="LibraryEmptyHint" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,0"/>
+              </StackPanel>
+            </Border>
+            <TextBlock x:Name="LibraryProjectsLabel" Style="{StaticResource WorkspaceSubhead}" Margin="0,8,0,9" Visibility="Collapsed"/>
+            <ItemsControl x:Name="LibraryCards">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><UniformGrid x:Name="LibraryGrid" Columns="4"/></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Grid>
+                    <Button Style="{StaticResource ProjectCard}" Click="OpenLibraryProject" AutomationProperties.Name="{Binding DisplayTitle}" ToolTip="{Binding Path}">
+                      <StackPanel>
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ProjectCover}" Height="127" IsTabStop="False"/>
+                        <StackPanel Margin="11,9,11,10">
+                          <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                          <DockPanel Margin="0,7,0,0" LastChildFill="False">
+                            <TextBlock Text="{Binding Status}" Style="{StaticResource ProjectTag}" DockPanel.Dock="Left"/>
+                            <TextBlock Text="{Binding DateLabel}" Foreground="{StaticResource Quiet}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                          </DockPanel>
+                        </StackPanel>
+                      </StackPanel>
+                    </Button>
+                    <Border Background="#EB172737" CornerRadius="4" Padding="6,3" Margin="9,8,0,0"
+                            HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding EpisodeNumber}" Value="{x:Null}">
+                              <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
+                      <TextBlock Text="{Binding EpisodeNumber, StringFormat='第 {0} 集'}" Foreground="White" FontSize="12"/>
+                    </Border>
+                    <ui:Button Content="⋯" Click="ShowLibraryProjectMenu" ContextMenu="{StaticResource LibraryProjectMenu}"
+                               Style="{StaticResource WorkspaceButton}" Appearance="Secondary" Height="28" Width="33" Padding="0" FontSize="17"
+                               Margin="0,8,18,0" HorizontalAlignment="Right" VerticalAlignment="Top" AutomationProperties.Name="项目系列操作"/>
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="作品库保存项目和字幕，视频从原文件读取。" Style="{StaticResource WorkspaceHint}" Margin="0,11,0,0"/>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer x:Name="TasksPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+          <StackPanel Margin="34,24,34,24">
+            <TextBlock Text="任务" Style="{StaticResource WorkspaceHeading}"/>
+            <TextBlock Text="查看语音识别和字幕翻译的进度与处理记录。" Style="{StaticResource WorkspaceHint}" Margin="0,6,0,20"/>
+            <Border Style="{StaticResource WorkspacePanel}" Padding="20">
+              <StackPanel>
+                <TextBlock Text="进行中" Style="{StaticResource WorkspaceSubhead}"/>
+                <TextBlock x:Name="NoActiveTask" Text="当前没有运行中的任务。" Style="{StaticResource WorkspaceHint}" Margin="0,11,0,0"/>
+                <StackPanel x:Name="ActiveTaskPanel" Visibility="Collapsed" Margin="0,11,0,0">
+                  <DockPanel>
+                    <ui:Button x:Name="StopWorkspaceTaskButton" DockPanel.Dock="Right" Content="停止" Click="StopWorkspaceTask" Style="{StaticResource WorkspaceButton}"/>
+                    <StackPanel Margin="0,0,12,0">
+                      <TextBlock x:Name="ActiveTaskTitle" FontWeight="SemiBold"/>
+                      <TextBlock x:Name="ActiveTaskDetail" Style="{StaticResource WorkspaceHint}" Margin="0,3,0,0"/>
+                    </StackPanel>
+                  </DockPanel>
+                  <ProgressBar x:Name="ActiveTaskProgress" Height="7" Margin="0,12,0,0" Foreground="{StaticResource Accent}" Background="{StaticResource Well}"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource WorkspacePanel}" Padding="20" Margin="0,15,0,0">
+              <StackPanel>
+                <TextBlock Text="处理记录" Style="{StaticResource WorkspaceSubhead}"/>
+                <TextBlock x:Name="NoTaskHistory" Text="完成的任务会显示在这里。" Style="{StaticResource WorkspaceHint}" Margin="0,11,0,0"/>
+                <ItemsControl x:Name="TaskHistoryList">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border BorderBrush="{StaticResource Rule}" BorderThickness="0,1,0,0" Margin="0,11,0,0" Padding="0,10,0,0">
+                        <DockPanel>
+                          <ui:Button DockPanel.Dock="Right" Content="删除" Style="{StaticResource WorkspaceButton}" Margin="8,0,0,0"
+                                     AutomationProperties.Name="删除处理记录" Click="DeleteTaskHistory"/>
+                          <ui:Button DockPanel.Dock="Right" Content="查看项目" Style="{StaticResource WorkspaceButton}" IsEnabled="{Binding CanOpen}" Click="OpenTaskProject"/>
+                          <StackPanel Margin="0,0,12,0">
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Summary}" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                          </StackPanel>
+                        </DockPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer x:Name="SettingsPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+          <StackPanel Margin="34,24,34,24">
+            <TextBlock Text="设置" Style="{StaticResource WorkspaceHeading}"/>
+            <TextBlock Text="管理项目位置、字幕预览、翻译和本地模型。" Style="{StaticResource WorkspaceHint}" Margin="0,6,0,20"/>
+            <Border Style="{StaticResource WorkspacePanel}" Padding="20">
+              <StackPanel>
+                <TextBlock Text="存储" Style="{StaticResource WorkspaceSubhead}"/>
+                <DockPanel Margin="0,13,0,0">
+                  <ui:Button DockPanel.Dock="Right" Content="选择文件夹…" Icon="{ui:SymbolIcon FolderOpen24}" Click="ChooseProjectFolder" Style="{StaticResource WorkspaceButton}"/>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="默认项目位置" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="SettingsProjectFolder" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+                <TextBlock Text="字幕导出位置" FontWeight="SemiBold" Margin="0,15,0,0"/>
+                <TextBlock Text="默认打开当前项目所在的文件夹，导出时可更改。" Style="{StaticResource WorkspaceHint}" Margin="0,3,0,0"/>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource WorkspacePanel}" Padding="20" Margin="0,15,0,0">
+              <StackPanel>
+                <TextBlock Text="视频预览" Style="{StaticResource WorkspaceSubhead}"/>
+                <DockPanel Margin="0,13,0,0">
+                  <ComboBox x:Name="SettingsPreview" DockPanel.Dock="Right" Width="118" MinHeight="32" SelectionChanged="ChangeWorkspacePreview" AutomationProperties.Name="字幕显示" Style="{StaticResource DefaultComboBoxStyle}">
+                    <ComboBoxItem Content="双语" Tag="Bilingual"/>
+                    <ComboBoxItem Content="原文" Tag="Original"/>
+                    <ComboBoxItem Content="译文" Tag="Translation"/>
+                  </ComboBox>
+                  <StackPanel>
+                    <TextBlock Text="字幕显示" FontWeight="SemiBold"/>
+                    <TextBlock Text="应用到当前项目，并作为新建项目的默认值。" Style="{StaticResource WorkspaceHint}" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource WorkspacePanel}" Padding="20" Margin="0,15,0,0">
+              <StackPanel>
+                <TextBlock Text="翻译" Style="{StaticResource WorkspaceSubhead}"/>
+                <DockPanel Margin="0,13,0,0">
+                  <ComboBox x:Name="SettingsTranslationMode" DockPanel.Dock="Right" Width="166" MinHeight="32"
+                            SelectionChanged="ChangeTranslationMode" AutomationProperties.Name="翻译模式"
+                            Style="{StaticResource DefaultComboBoxStyle}">
+                    <ComboBoxItem Content="通用翻译"/>
+                    <ComboBoxItem Content="ASMR 单人独白"/>
+                  </ComboBox>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="翻译模式" FontWeight="SemiBold"/>
+                    <TextBlock Text="ASMR 模式按一位角色对听众说话处理人称和上下文，下一次翻译时生效。"
+                               Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource WorkspacePanel}" Padding="20" Margin="0,15,0,0">
+              <StackPanel>
+                <TextBlock Text="本地模型" Style="{StaticResource WorkspaceSubhead}"/>
+                <TextBlock Text="语音识别 · Whisper Small" FontWeight="SemiBold" Margin="0,13,0,0"/>
+                <TextBlock x:Name="SettingsSpeechModel" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                <TextBlock Text="字幕翻译 · 混元 Hy-MT3 1.8B" FontWeight="SemiBold" Margin="0,13,0,0"/>
+                <TextBlock x:Name="SettingsTranslationModel" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+              </StackPanel>
+            </Border>
+            <TextBlock x:Name="WorkspaceNotice" TextWrapping="Wrap" Foreground="#8C421B" Margin="0,10,0,0"/>
+          </StackPanel>
+        </ScrollViewer>
+        <Grid x:Name="EditorPage" Visibility="Collapsed">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="61"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="37"/>
+    </Grid.RowDefinitions>
+
+    <!-- 顶部工具栏 -->
+    <Border
+      Background="{StaticResource Deck}"
+      BorderBrush="{StaticResource Rule}"
+      BorderThickness="0,0,0,1"
+      Padding="23,0">
+      <DockPanel LastChildFill="False">
+
+        <!-- 左侧：应用标题与项目菜单 -->
+        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Width="36" Height="36" CornerRadius="8" Background="#DFEBFB">
+            <Path
+              Width="21"
+              Height="18"
+              Stroke="{StaticResource Accent}"
+              StrokeThickness="1.55"
+              StrokeStartLineCap="Round"
+              StrokeEndLineCap="Round"
+              StrokeLineJoin="Round"
+              Stretch="Uniform"
+              Data="M 2,5 L 2,2 22,2 22,5 M 2,9 L 2,20 22,20 22,9 M 6,13 L 18,13 M 7,16 L 11,16 M 14,16 L 17,16"/>
+          </Border>
+          <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+            <TextBlock Text="制作" FontSize="19" FontWeight="SemiBold"/>
+            <TextBlock
+              x:Name="ProjectTitle"
+              Text="未命名项目"
+              Foreground="{StaticResource Quiet}"
+              FontSize="12"
+              Margin="0,2,0,0"
+              MaxWidth="185"
+              TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+          <Border Width="1" Background="{StaticResource Rule}" Height="25" Margin="21,0,10,0"/>
+          <Button
+            Style="{StaticResource ActionButton}"
+            ToolTip="项目与编辑操作"
+            AutomationProperties.Name="项目菜单"
+            Click="ShowProjectMenu">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="项目" VerticalAlignment="Center"/>
+              <Path
+                Style="{StaticResource ControlIcon}"
+                Width="9"
+                Height="6"
+                Margin="8,1,0,0"
+                Data="M 1,1 L 5,5 9,1"/>
+            </StackPanel>
+            <Button.ContextMenu>
+              <ContextMenu
+                x:Name="ProjectMenu"
+                Background="{StaticResource Surface}"
+                BorderBrush="{StaticResource Rule}"
+                Foreground="{StaticResource Ink}"
+                Padding="5"
+                MinWidth="195"
+                FontSize="13">
+                <MenuItem
+                  Header="打开项目…"
+                  Style="{StaticResource ProjectItem}"
+                  Click="OpenProjectClick"/>
+                <MenuItem
+                  Header="项目另存为…"
+                  Style="{StaticResource ProjectItem}"
+                  Click="SaveProjectAsClick"/>
+                <MenuItem
+                  Header="重新定位视频…"
+                  Style="{StaticResource ProjectItem}"
+                  Click="RelinkVideo"/>
+                <Separator/>
+                <MenuItem
+                  x:Name="UndoMenuItem"
+                  Header="撤销"
+                  Style="{StaticResource ProjectItem}"
+                  InputGestureText="Ctrl+Z"
+                  Click="UndoMenuClick"/>
+                <MenuItem
+                  x:Name="RedoMenuItem"
+                  Header="重做"
+                  Style="{StaticResource ProjectItem}"
+                  InputGestureText="Ctrl+Y"
+                  Click="RedoMenuClick"/>
+              </ContextMenu>
+            </Button.ContextMenu>
+          </Button>
+        </StackPanel>
+
+        <!-- 右侧：打开视频、导入、翻译、保存与导出 -->
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <ui:Button
+            x:Name="OpenVideoAction"
+            Style="{StaticResource WorkspaceButton}"
+            Appearance="Transparent"
+            Content="打开视频"
+            Icon="{ui:SymbolIcon FolderOpen24}"
+            Margin="0,0,3,0"
+            Click="OpenVideo"
+            AutomationProperties.Name="打开视频"/>
+          <ui:Button
+            Style="{StaticResource WorkspaceButton}"
+            Appearance="Transparent"
+            Content="导入 SRT"
+            Icon="{ui:SymbolIcon ArrowDownload24}"
+            Margin="0,0,3,0"
+            Click="ImportSrtClick"
+            AutomationProperties.Name="导入 SRT"/>
+          <ui:Button
+            x:Name="TranslateAction"
+            Style="{StaticResource WorkspaceButton}"
+            Icon="{ui:SymbolIcon Translate24}"
+            Margin="4,0,0,0"
+            ToolTipService.ShowOnDisabled="True"
+            Click="TranslateSubtitles">
+            <TextBlock x:Name="TranslateActionLabel" Text="翻译字幕" VerticalAlignment="Center"/>
+          </ui:Button>
+          <Border Width="1" Background="{StaticResource Rule}" Height="24" Margin="8,0"/>
+          <ui:Button
+            Style="{StaticResource WorkspaceButton}"
+            Appearance="Transparent"
+            Content="保存"
+            Icon="{ui:SymbolIcon Save24}"
+            Margin="0,0,8,0"
+            ToolTip="保存项目 · Ctrl+S"
+            Click="SaveProjectClick"
+            AutomationProperties.Name="保存项目"/>
+          <ui:Button
+            x:Name="ExportAction"
+            Style="{StaticResource WorkspaceButton}"
+            Appearance="Primary"
+            Content="导出 SRT"
+            Icon="{ui:SymbolIcon ArrowUpload24}"
+            IsEnabled="{Binding ElementName=SubtitleTable, Path=HasItems}"
+            ToolTip="导入或新增字幕后可导出"
+            ToolTipService.ShowOnDisabled="True"
+            Click="ExportSrt"
+            AutomationProperties.Name="导出 SRT"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- 中间工作区 -->
+    <Grid Grid.Row="1" Margin="23,18,23,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="1.12*" MinWidth="460"/>
+        <ColumnDefinition Width="14"/>
+        <ColumnDefinition Width="1*" MinWidth="417"/>
+      </Grid.ColumnDefinitions>
+
+      <!-- 左侧：视频预览与播放控制 -->
+      <Border
+        Background="{StaticResource Surface}"
+        BorderBrush="{StaticResource Rule}"
+        BorderThickness="1"
+        CornerRadius="8">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="51"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="107"/>
+          </Grid.RowDefinitions>
+
+          <!-- 视频标题与文件名 -->
+          <DockPanel Margin="15,0" VerticalAlignment="Center" LastChildFill="False">
+            <TextBlock Text="视频预览" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <TextBlock
+              x:Name="VideoFileName"
+              Text=""
+              DockPanel.Dock="Right"
+              Foreground="{StaticResource Quiet}"
+              FontSize="12"
+              VerticalAlignment="Center"
+              TextTrimming="CharacterEllipsis"
+              MaxWidth="260"/>
+          </DockPanel>
+
+          <!-- 视频画面（含打开视频提示） -->
+          <Border
+            Grid.Row="1"
+            Background="{StaticResource Stage}"
+            ClipToBounds="True"
+            BorderBrush="{StaticResource Rule}"
+            BorderThickness="0,1">
+            <Grid ClipToBounds="True">
+              <StackPanel
+                x:Name="MediaPlaceholderPanel"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Margin="18">
+                <Border
+                  Width="54"
+                  Height="54"
+                  CornerRadius="13"
+                  HorizontalAlignment="Center"
+                  Background="{StaticResource Deck}"
+                  BorderBrush="{StaticResource Rule}"
+                  BorderThickness="1">
+                  <Path
+                    Width="25"
+                    Height="24"
+                    Stretch="Uniform"
+                    Stroke="{StaticResource Accent}"
+                    StrokeThickness="1.4"
+                    StrokeLineJoin="Round"
+                    StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round"
+                    Data="M 2,3 L 22,3 22,21 2,21 Z M 7,3 L 7,21 M 17,3 L 17,21 M 2,9 L 7,9 M 2,15 L 7,15 M 17,9 L 22,9 M 17,15 L 22,15"/>
+                </Border>
+                <TextBlock
+                  x:Name="MediaPlaceholder"
+                  Text="导入视频开始校对"
+                  Foreground="#EFF4FA"
+                  FontSize="17"
+                  FontWeight="SemiBold"
+                  TextAlignment="Center"
+                  TextWrapping="Wrap"
+                  Margin="0,14,0,6"/>
+                <TextBlock
+                  x:Name="MediaPlaceholderHint"
+                  Text="也可以把 MP4 拖到这里"
+                  Foreground="#BBCADB"
+                  FontSize="13"
+                  TextAlignment="Center"
+                  Margin="0,0,0,16"/>
+                <ui:Button
+                  x:Name="EmptyOpenButton"
+                  Content="打开视频"
+                  Style="{StaticResource WorkspaceButton}"
+                  Appearance="Primary"
+                  Click="EmptyOpenVideo"
+                  HorizontalAlignment="Center"/>
+              </StackPanel>
+              <MediaElement
+                x:Name="Player"
+                LoadedBehavior="Manual"
+                UnloadedBehavior="Close"
+                Stretch="Uniform"
+                Visibility="Collapsed"
+                MediaOpened="VideoOpened"
+                MediaFailed="VideoFailed"/>
+
+              <!-- 画面上的原文与译文字幕 -->
+              <Border
+                x:Name="PreviewCaption"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Bottom"
+                Margin="16,0,16,21"
+                Padding="17,8,17,9"
+                CornerRadius="4"
+                Background="#E0121A22">
+                <StackPanel>
+                  <TextBlock
+                    x:Name="PreviewOriginal"
+                    Foreground="#DFE8F2"
+                    FontSize="15"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap"/>
+                  <TextBlock
+                    x:Name="PreviewTranslation"
+                    Foreground="#F6F9FE"
+                    FontSize="21"
+                    FontWeight="SemiBold"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap"
+                    Margin="0,3,0,0"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </Border>
+
+          <!-- 时间轴与播放控件 -->
+          <Grid Grid.Row="2" Margin="15,5,15,8">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="26"/>
+              <RowDefinition Height="13"/>
+              <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- 进度滑块与字幕轨 -->
+            <Slider
+              x:Name="Playhead"
+              Style="{StaticResource SeekSlider}"
+              Minimum="0"
+              Maximum="1"
+              SmallChange="0.1"
+              LargeChange="1"
+              ValueChanged="PlayheadChanged"
+              AutomationProperties.Name="播放进度"/>
+            <Canvas
+              x:Name="CueTrack"
+              Grid.Row="1"
+              Height="6"
+              Margin="7,0"
+              Background="{StaticResource Well}"
+              SizeChanged="TimelineResized"
+              ClipToBounds="True"/>
+
+            <!-- 当前时间、播放按钮与预览语言切换 -->
+            <Grid Grid.Row="2">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock
+                x:Name="TimeReadout"
+                Text="--:--.---"
+                FontSize="12"
+                FontFamily="Consolas"
+                Foreground="{StaticResource Quiet}"
+                VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+                <Button
+                  x:Name="PreviousCueAction"
+                  Style="{StaticResource TransportButton}"
+                  ToolTip="上一条字幕"
+                  AutomationProperties.Name="上一条字幕"
+                  IsEnabled="{Binding ElementName=SubtitleTable, Path=HasItems}"
+                  Click="PreviousCue">
+                  <Path
+                    Fill="{StaticResource Ink}"
+                    Data="M 0,0 L 2,0 2,12 0,12 Z M 13,0 L 13,12 3,6 Z"/>
+                </Button>
+                <Button
+                  x:Name="PlayButton"
+                  Style="{StaticResource PlayButton}"
+                  Margin="5,0"
+                  ToolTip="播放或暂停 · 空格"
+                  AutomationProperties.Name="播放或暂停"
+                  Click="TogglePlayback">
+                  <Path
+                    x:Name="PlayIcon"
+                    Margin="2,0,0,0"
+                    Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Data="M 0,0 L 0,13 11,6.5 Z"/>
+                </Button>
+                <Button
+                  x:Name="NextCueAction"
+                  Style="{StaticResource TransportButton}"
+                  ToolTip="下一条字幕"
+                  AutomationProperties.Name="下一条字幕"
+                  IsEnabled="{Binding ElementName=SubtitleTable, Path=HasItems}"
+                  Click="NextCue">
+                  <Path
+                    Fill="{StaticResource Ink}"
+                    Data="M 0,0 L 10,6 0,12 Z M 11,0 L 13,0 13,12 11,12 Z"/>
+                </Button>
+              </StackPanel>
+              <Border
+                Grid.Column="2"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Padding="2"
+                CornerRadius="6"
+                BorderBrush="{StaticResource Rule}"
+                BorderThickness="1"
+                Background="{StaticResource Deck}">
+                <StackPanel Orientation="Horizontal">
+                  <RadioButton
+                    x:Name="BilingualChoice"
+                    Style="{StaticResource PreviewChoice}"
+                    Content="双语"
+                    Tag="Bilingual"
+                    GroupName="PreviewLanguage"
+                    Click="PreviewModeClicked"/>
+                  <RadioButton
+                    x:Name="OriginalChoice"
+                    Style="{StaticResource PreviewChoice}"
+                    Content="原文"
+                    Tag="Original"
+                    GroupName="PreviewLanguage"
+                    Click="PreviewModeClicked"/>
+                  <RadioButton
+                    x:Name="TranslationChoice"
+                    Style="{StaticResource PreviewChoice}"
+                    Content="译文"
+                    Tag="Translation"
+                    GroupName="PreviewLanguage"
+                    Click="PreviewModeClicked"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </Grid>
+        </Grid>
+      </Border>
+
+      <!-- 两栏宽度调节 -->
+      <GridSplitter
+        Grid.Column="1"
+        Width="12"
+        HorizontalAlignment="Center"
+        VerticalAlignment="Stretch"
+        ResizeDirection="Columns"
+        ResizeBehavior="PreviousAndNext"
+        Background="Transparent"
+        ToolTip="拖动调整两栏宽度"
+        KeyboardIncrement="15">
+        <GridSplitter.Template>
+          <ControlTemplate TargetType="GridSplitter">
+            <Grid Background="Transparent">
+              <Border x:Name="Grip" Width="2" Height="25" Background="#4C5D71" CornerRadius="1"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Grip" Property="Background" Value="{StaticResource Accent}"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Grip" Property="Background" Value="{StaticResource Accent}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </GridSplitter.Template>
+      </GridSplitter>
+
+      <!-- 右侧：字幕与翻译 -->
+      <Border
+        Grid.Column="2"
+        Background="{StaticResource Surface}"
+        BorderBrush="{StaticResource Rule}"
+        BorderThickness="1"
+        CornerRadius="8">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="51"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="43"/>
+          </Grid.RowDefinitions>
+
+          <!-- 字幕标题与行数 -->
+          <DockPanel Margin="14,0" VerticalAlignment="Center" LastChildFill="False">
+
+            <TextBlock
+              x:Name="CueCount"
+              DockPanel.Dock="Right"
+              Foreground="{StaticResource Quiet}"
+              FontSize="12"
+              VerticalAlignment="Center"/>
+            <TextBlock DockPanel.Dock="Left" Text="字幕与翻译" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          </DockPanel>
+
+          <Border x:Name="RevisionRangeBanner" Grid.Row="1" Visibility="Collapsed"
+                  Background="{StaticResource RevisionRangeFill}" BorderBrush="{StaticResource RevisionAccent}"
+                  BorderThickness="4,0,0,0" Padding="10,7" Margin="12,0,12,7">
+            <TextBlock x:Name="RevisionRangeHint" Foreground="{StaticResource Ink}" FontWeight="SemiBold"
+                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+          </Border>
+
+          <!-- 字幕表与各列模板 -->
+          <DataGrid
+            x:Name="SubtitleTable"
+            Grid.Row="2"
+            Background="{StaticResource Surface}"
+            BorderThickness="0"
+            HeadersVisibility="Column"
+            AutoGenerateColumns="False"
+            CanUserAddRows="False"
+            CanUserDeleteRows="False"
+            CanUserReorderColumns="False"
+            CanUserSortColumns="False"
+            GridLinesVisibility="Horizontal"
+            HorizontalGridLinesBrush="{StaticResource Rule}"
+            SelectionMode="Single"
+            SelectionUnit="FullRow"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled"
+            SelectionChanged="CueSelected"
+            EnableRowVirtualization="True"
+            PreviewKeyDown="SubtitleTableKeyDown">
+            <DataGrid.RowStyle>
+              <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                <Setter Property="ContextMenu" Value="{StaticResource CueRowMenu}"/>
+              </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+
+              <!-- 行号列：当前行与合译选段高亮 -->
+              <DataGridTemplateColumn Width="36" Header="#" IsReadOnly="True">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <Grid>
+                      <Rectangle HorizontalAlignment="Left">
+                        <Rectangle.Style>
+                          <Style TargetType="Rectangle">
+                            <Setter Property="Width" Value="2"/>
+                            <Setter Property="Fill" Value="Transparent"/>
+                            <Style.Triggers>
+                              <DataTrigger
+                                Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}"
+                                Value="True">
+                                <Setter Property="Fill" Value="{StaticResource Accent}"/>
+                              </DataTrigger>
+                              <DataTrigger Binding="{Binding IsRevisionSelected}" Value="True">
+                                <Setter Property="Fill" Value="{StaticResource RevisionAccent}"/>
+                                <Setter Property="Width" Value="4"/>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </Rectangle.Style>
+                      </Rectangle>
+                      <Button
+                        x:Name="RevisionNumberButton"
+                        Content="{Binding Number}"
+                        ContentStringFormat="00"
+                        Style="{StaticResource ActionButton}"
+                        Height="29"
+                        Padding="0"
+                        Margin="3,0,1,0"
+                        FontFamily="Consolas"
+                        FontSize="12"
+                        Foreground="{StaticResource Quiet}"
+                        AutomationProperties.Name="{Binding Number, StringFormat='第 {0} 行'}"
+                        Click="PickRevisionNumber"/>
+                    </Grid>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+
+              <!-- 时间码列：字幕起止时间 -->
+              <DataGridTemplateColumn Width="104" Header="时间码" IsReadOnly="True">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <StackPanel Margin="10,0,0,0">
+                      <TextBlock
+                        Text="{Binding StartLabel}"
+                        FontFamily="Consolas"
+                        FontSize="12"
+                        Foreground="{StaticResource Accent}"/>
+                      <TextBlock
+                        Text="{Binding EndLabel}"
+                        FontFamily="Consolas"
+                        FontSize="11"
+                        Foreground="{StaticResource Quiet}"
+                        Margin="0,4,0,0"/>
+                      <TextBlock Text="待回听" ToolTip="{Binding ReviewReason}" Foreground="{StaticResource RevisionAccent}"
+                                 FontSize="11" Margin="0,3,0,0">
+                        <TextBlock.Style>
+                          <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding ReviewReason}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </TextBlock.Style>
+                      </TextBlock>
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+
+              <!-- 原文列：显示与编辑 -->
+              <DataGridTemplateColumn Width="*" Header="原文">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock
+                      Text="{Binding Original}"
+                      Style="{StaticResource CueText}"
+                      Foreground="{StaticResource Ink}"
+                      Language="ja-JP"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+                <DataGridTemplateColumn.CellEditingTemplate>
+                  <DataTemplate>
+                    <TextBox
+                      x:Name="CueEditor"
+                      Text="{Binding Original, UpdateSourceTrigger=PropertyChanged}"
+                      Style="{StaticResource CueEditor}"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellEditingTemplate>
+              </DataGridTemplateColumn>
+
+              <!-- 译文列：显示与编辑 -->
+              <DataGridTemplateColumn Width="1.04*" Header="简体中文译文">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock
+                      Text="{Binding Translation}"
+                      Style="{StaticResource CueText}"
+                      Foreground="{StaticResource Ink}"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+                <DataGridTemplateColumn.CellEditingTemplate>
+                  <DataTemplate>
+                    <TextBox
+                      x:Name="CueEditor"
+                      Text="{Binding Translation, UpdateSourceTrigger=PropertyChanged}"
+                      Style="{StaticResource CueEditor}"/>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellEditingTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+
+          <!-- 空字幕表的引导与快捷操作 -->
+          <StackPanel
+            x:Name="EmptySubtitleState"
+            Grid.Row="2"
+            Margin="14,36,14,0"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center">
+            <StackPanel.Style>
+              <Style TargetType="StackPanel">
+                <Setter Property="Visibility" Value="Visible"/>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding HasItems, ElementName=SubtitleTable}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </StackPanel.Style>
+            <Border
+              Width="48"
+              Height="48"
+              CornerRadius="12"
+              HorizontalAlignment="Center"
+              Background="{StaticResource Deck}"
+              BorderBrush="{StaticResource Rule}"
+              BorderThickness="1">
+              <Path
+                Width="23"
+                Height="22"
+                Stretch="Uniform"
+                Stroke="{StaticResource Accent}"
+                StrokeThickness="1.45"
+                StrokeLineJoin="Round"
+                StrokeStartLineCap="Round"
+                StrokeEndLineCap="Round"
+                Data="M 2,4 L 22,4 22,18 2,18 Z M 6,8 L 12,8 M 15,8 L 18,8 M 6,13 L 9,13 M 12,13 L 18,13"/>
+            </Border>
+            <TextBlock
+              Text="还没有字幕"
+              FontSize="16"
+              FontWeight="SemiBold"
+              TextAlignment="Center"
+              Margin="0,12,0,5"/>
+            <TextBlock
+              x:Name="EmptySubtitleHint"
+              Text="导入已有 SRT，或手动新增第一行。"
+              Foreground="{StaticResource Quiet}"
+              FontSize="13"
+              TextAlignment="Center"
+              Margin="0,0,0,13"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+              <ui:Button
+                x:Name="EmptyRecognizeAction"
+                Content="识别并翻译"
+                Style="{StaticResource WorkspaceButton}"
+                Appearance="Primary"
+                Height="35"
+                Margin="0,0,8,0"
+                Visibility="Collapsed"
+                Click="TranslateSubtitles"/>
+              <ui:Button
+                Content="导入 SRT"
+                Style="{StaticResource WorkspaceButton}"
+                Height="35"
+                Click="ImportSrtClick"/>
+              <Button
+                Content="新增一行"
+                Style="{StaticResource ActionButton}"
+                Height="35"
+                Margin="6,0,0,0"
+                Click="AddCue"/>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- 字幕工具栏：新增、改时间、删除与选段合译 -->
+          <Border
+            Grid.Row="3"
+            BorderBrush="{StaticResource Rule}"
+            BorderThickness="0,1,0,0"
+            Padding="9,0,13,0">
+            <DockPanel LastChildFill="False" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal">
+                <Button
+                  Style="{StaticResource ActionButton}"
+                  Height="31"
+                  Padding="8,0"
+                  Click="AddCue"
+                  AutomationProperties.Name="新增字幕">
+                  <StackPanel Orientation="Horizontal">
+                    <Path
+                      Style="{StaticResource ControlIcon}"
+                      Width="12"
+                      Height="12"
+                      Margin="0,0,6,0"
+                      Data="M 2,7 L 12,7 M 7,2 L 7,12"/>
+                    <TextBlock Text="新增" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+                <Button
+                  x:Name="TimingButton"
+                  Style="{StaticResource ActionButton}"
+                  Height="31"
+                  Padding="8,0"
+                  Click="EditTiming"
+                  AutomationProperties.Name="修改时间">
+                  <StackPanel Orientation="Horizontal">
+                    <Path
+                      Style="{StaticResource ControlIcon}"
+                      Width="13"
+                      Height="13"
+                      Margin="0,0,6,0"
+                      Data="M 13,7 A 6,6 0 1 1 1,7 A 6,6 0 1 1 13,7 M 7,3 L 7,7 10,9"/>
+                    <TextBlock Text="改时间" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+                <Border Width="1" Height="17" Background="{StaticResource Rule}" Margin="4,0"/>
+                <Button
+                  x:Name="DeleteButton"
+                  Style="{StaticResource ActionButton}"
+                  Height="31"
+                  Width="33"
+                  Padding="0"
+                  Click="RemoveCue"
+                  ToolTip="删除选中的字幕"
+                  AutomationProperties.Name="删除字幕">
+                  <Path
+                    Style="{StaticResource ControlIcon}"
+                    Width="13"
+                    Height="13"
+                    Data="M 2,4 L 14,4 M 6,4 L 6,2 10,2 10,4 M 4,4 L 4,14 12,14 12,4 M 7,7 L 7,11 M 9,7 L 9,11"/>
+                </Button>
+                <ui:Button
+                  x:Name="RevisionRangeButton"
+                  Content="选段合译"
+                  Style="{StaticResource WorkspaceButton}"
+                  Height="31"
+                  Padding="9,0"
+                  Margin="7,0,0,0"
+                  Click="RevisionRangeClick"/>
+                <Button
+                  x:Name="RevisionRangeCancelButton"
+                  Content="取消"
+                  Style="{StaticResource ActionButton}"
+                  Height="31"
+                  Padding="7,0"
+                  Visibility="Collapsed"
+                  Click="CancelRevisionRange"/>
+                <ui:Button x:Name="ListenCueButton" Content="回听" Style="{StaticResource WorkspaceButton}"
+                           Height="31" Padding="7,0" Margin="6,0,0,0" IsEnabled="False"
+                           ToolTip="从当前字幕的开始播放到结束" Click="ListenToCue"/>
+                <ui:Button x:Name="RecognizeCueButton" Content="重识别" Style="{StaticResource WorkspaceButton}"
+                           Height="31" Padding="7,0" Margin="6,0,0,0" IsEnabled="False"
+                           ToolTip="只重识别当前字幕的时间范围" Click="RecognizeCue"/>
+              </StackPanel>
+              <TextBlock
+                x:Name="CurrentCueLabel"
+                DockPanel.Dock="Right"
+                VerticalAlignment="Center"
+                Foreground="{StaticResource Accent}"
+                FontSize="12"/>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- 底部状态栏：操作提示与保存状态 -->
+    <DockPanel Grid.Row="2" Margin="23,0" LastChildFill="False" VerticalAlignment="Center">
+      <TextBlock
+        x:Name="StatusText"
+        Foreground="{StaticResource Quiet}"
+        FontSize="12"
+        TextTrimming="CharacterEllipsis"
+        MaxWidth="820"/>
+      <TextBlock
+        x:Name="SaveStatus"
+        DockPanel.Dock="Right"
+        Foreground="{StaticResource Quiet}"
+        FontSize="12"/>
+    </DockPanel>
+        </Grid>
+      </Grid>
+    </DockPanel>
+  </Grid>
+  </DockPanel>
+</ui:FluentWindow>
