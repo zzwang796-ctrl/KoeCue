@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.subtitleforge.json
+*.subtitleforge.json.bak
+Models/
+*.gguf
+*.mp4
+*.mov
+*.mkv
+*.zip
+*.exe
