@@ -3,7 +3,7 @@
 ## Windows 安装
 
 1. 安装 [Microsoft .NET 10 Desktop Runtime（x64）](https://dotnet.microsoft.com/en-us/download/dotnet/10.0)。
-2. 在 [KoeCue v0.9](https://github.com/zzwang796-ctrl/KoeCue/releases/tag/v0.9) 下载 `KoeCue-v0.9-win-x64.zip`。如果要从视频识别日语，另下载 `KoeCue-SpeechRuntime-win-x64.zip`。
+2. 在 [KoeCue v0.9](https://github.com/zzwang796-ctrl/KoeCue/releases/tag/v0.9) 下载 `KoeCue-v0.9-win-x64-base.zip`。如果要从视频识别日语，另下载配套的[语音运行库](https://github.com/zzwang796-ctrl/KoeCue/releases/download/v0.8/KoeCue-SpeechRuntime-win-x64.zip)。
 3. 将附件解压至同一个可写目录。解压语音运行环境后再解压主程序包，以主程序包中的两个识别脚本为准。只手工校对或导出 SRT 时，主程序包即可使用。
 4. 按下表准备所用功能的模型，运行 `KoeCue.exe`。可按需关闭程序并移动整个目录。
 
@@ -45,7 +45,7 @@ Models/
 
 「设置 → 本地模型」可分别选择语音识别和字幕翻译设备。自动模式优先尝试 CUDA。遇到后端报告的设备或加载问题时会采用 CPU，实际设备和回退原因显示在任务状态中。
 
-对于 **Whisper Small CUDA** 和 **Hy-MT3 CUDA 翻译**，装好 NVIDIA 驱动后，把 `cublas64_12.dll`、`cublasLt64_12.dll`、`cudart64_12.dll` 放进 `SpeechRuntime/CudaRuntime/`。主程序包提供翻译 CUDA 后端，语音运行库提供 CTranslate2 使用的 cuDNN 组件。
+对于 **Whisper Small CUDA** 和 **Hy-MT3 CUDA 翻译**，装好 NVIDIA 驱动后，把 `cublas64_12.dll`、`cublasLt64_12.dll`、`cudart64_12.dll` 放进 `SpeechRuntime/CudaRuntime/`。语音运行库提供 CTranslate2 使用的 cuDNN 组件。
 
 可在发行目录下用常规 Python 3.12 x64 从 NVIDIA 的 Windows wheel 获取所需 DLL。以下命令把 wheel 展开至临时目录，并复制当前程序使用的文件。
 
@@ -63,6 +63,8 @@ foreach ($name in 'cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll') {
 ```
 
 [NVIDIA cuBLAS wheel](https://pypi.org/project/nvidia-cublas-cu12/12.8.4.1/) · [NVIDIA CUDA Runtime wheel](https://pypi.org/project/nvidia-cuda-runtime-cu12/12.9.79/)
+
+基础包包含 CPU 翻译后端。要使用 **Hy-MT3 CUDA 翻译**，从 NuGet 下载与应用版本匹配的 [LLamaSharp.Backend.Cuda12.Windows 0.30.0](https://www.nuget.org/packages/LLamaSharp.Backend.Cuda12.Windows/0.30.0)，用 ZIP 工具打开 `.nupkg`。将包内 `LLamaSharpRuntimes/win-x64/native/cuda12/` 的五个 DLL 复制到应用目录的 `runtimes/win-x64/native/cuda12/`，然后重启 KoeCue。选择「设置 → 本地模型 → 字幕翻译设备 → NVIDIA GPU」验证设备。Qwen 的 CUDA 转写按下一节安装 PyTorch。
 
 ## 可选 Qwen3-ASR 1.7B
 
@@ -84,7 +86,7 @@ py -3.12 -m pip install --target SpeechRuntime/QwenPackages `
 用 PowerShell 查看文件 SHA-256，再与发布页附带的 `SHA256SUMS.txt` 对照。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\KoeCue-v0.9-win-x64.zip
+Get-FileHash -Algorithm SHA256 .\KoeCue-v0.9-win-x64-base.zip
 Get-FileHash -Algorithm SHA256 .\KoeCue-SpeechRuntime-win-x64.zip
 ```
 
