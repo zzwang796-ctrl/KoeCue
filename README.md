@@ -4,6 +4,27 @@
 
 [下载 v0.9](https://github.com/zzwang796-ctrl/KoeCue/releases/tag/v0.9) · [安装说明](docs/setup.md) · [使用说明](docs/user-guide.md) · [更新记录](CHANGELOG.md)
 
+## 界面展示
+
+截图使用演示视频和示例字幕。
+
+**制作 · 对照视频校对双语字幕**
+
+![KoeCue 制作页。左侧是带中日双语字幕的视频预览和时间轴，右侧是可编辑的日语原文、中文译文和时间码。](docs/screenshots/editor.png)
+
+<details>
+<summary>查看更多界面 · 作品库与模型设置</summary>
+
+**作品库 · 按系列收纳、标记收藏**
+
+![KoeCue 作品库系列详情，展示视频封面、集数和黄色收藏星标。](docs/screenshots/series.png)
+
+**设置 · 分别选择识别模型和运行设备**
+
+![KoeCue 本地模型设置，展示 Qwen3-ASR 选择，以及语音识别与字幕翻译各自的设备选项。](docs/screenshots/settings.png)
+
+</details>
+
 ## 快速上手
 
 1. 安装 .NET 10 Desktop Runtime（x64），解压发布页的 `KoeCue-v0.9-win-x64-base.zip`。需要识别视频时，把语音运行环境解压到同一位置，并准备识别模型。[安装及目录布局](docs/setup.md)
