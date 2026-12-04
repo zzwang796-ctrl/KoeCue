@@ -6,14 +6,20 @@
 
 ## 界面展示
 
-截图使用演示视频和示例字幕。
-
 **制作 · 对照视频校对双语字幕**
 
 ![KoeCue 制作页。左侧是带中日双语字幕的视频预览和时间轴，右侧是可编辑的日语原文、中文译文和时间码。](docs/screenshots/editor.png)
 
+**作品库首页 · 最近编辑、系列与收藏标记**
+
+![KoeCue 作品库首页，顶部显示最近编辑的项目，下方按系列和未归类项目展示作品。](docs/screenshots/library-overview.png)
+
+**系列详情 · 封面背景与集内项目**
+
+![KoeCue 系列详情页，使用系列封面作背景，并提供项目卡片、搜索和管理操作。](docs/screenshots/library-series-detail.png)
+
 <details>
-<summary>查看更多界面 · 作品库与模型设置</summary>
+<summary>查看更多界面 · 集数与收藏示例、模型设置</summary>
 
 **作品库 · 按系列收纳、标记收藏**
 
