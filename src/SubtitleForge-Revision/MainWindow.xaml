@@ -2,8 +2,9 @@
   x:Class="SubtitleForge.MainWindow"
   xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:local="clr-namespace:SubtitleForge"
   xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
-  Title="SubtitleForge"
+  Title="KoeCue"
   Icon="Assets/SubtitleForge.ico"
   Width="1440"
   Height="850"
@@ -28,6 +29,7 @@
         <ResourceDictionary Source="EditorTheme.xaml"/>
         <ResourceDictionary Source="WorkspaceTheme.xaml"/>
       </ResourceDictionary.MergedDictionaries>
+      <SolidColorBrush x:Key="WorkspaceSidebarBackground" Color="#172633"/>
       <ContextMenu x:Key="CueRowMenu" Opened="OpenCueMenu">
         <MenuItem Header="重新翻译此行" Tag="Translate" Click="RetranslateRow"/>
         <Separator/>
@@ -37,10 +39,13 @@
         <Separator/>
         <MenuItem Header="删除此行" Click="RemoveCue"/>
       </ContextMenu>
-      <ContextMenu x:Key="LibraryProjectMenu">
+      <ContextMenu x:Key="LibraryProjectMenu" Opened="OpenLibraryProjectMenu" Closed="CloseLibraryProjectMenu">
         <MenuItem Header="加入或移到系列…" Click="MoveLibraryProject"/>
         <MenuItem Header="编辑集数…" Click="EditLibraryEpisode" IsEnabled="{Binding InSeries}"/>
         <MenuItem Header="移出系列" Click="RemoveLibraryEpisode" IsEnabled="{Binding InSeries}"/>
+        <Separator/>
+        <MenuItem Header="{Binding FavoriteAction}" Click="ToggleLibraryFavorite"/>
+        <MenuItem Header="删除作品" Click="DeleteLibraryProject"/>
       </ContextMenu>
     </ResourceDictionary>
   </ui:FluentWindow.Resources>
@@ -56,22 +61,79 @@
   </ui:FluentWindow.CommandBindings>
 
   <!-- 主窗口布局 -->
-  <DockPanel>
-    <ui:TitleBar x:Name="WorkspaceTitleBar" DockPanel.Dock="Top" Height="36" Title="SubtitleForge"
-                 Background="{StaticResource Deck}" CloseWindowByDoubleClickOnIcon="True">
-      <ui:TitleBar.Icon>
-        <ui:ImageIcon Source="/SubtitleForge;component/Assets/SubtitleForge.ico"/>
-      </ui:TitleBar.Icon>
-    </ui:TitleBar>
-  <Grid Background="{StaticResource Canvas}">
+  <Grid Background="{StaticResource Canvas}" ClipToBounds="True">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="36"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="186"/>
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
-    <DockPanel Background="#172633" LastChildFill="True">
+    <Grid x:Name="LibrarySeriesBackdrop" Grid.Column="1" Grid.RowSpan="2" IsHitTestVisible="False" ClipToBounds="True">
+      <Grid.Style>
+        <Style TargetType="Grid">
+          <Setter Property="Visibility" Value="Collapsed"/>
+          <Style.Triggers>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding Visibility, ElementName=LibraryPage}" Value="Visible"/>
+                <Condition Binding="{Binding Visibility, ElementName=LibrarySeriesDetail}" Value="Visible"/>
+              </MultiDataTrigger.Conditions>
+              <Setter Property="Visibility" Value="Visible"/>
+            </MultiDataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Grid.Style>
+      <Grid.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="0.75,1">
+          <GradientStop Color="#F1ECE5" Offset="0"/>
+          <GradientStop Color="#DDDAD5" Offset="1"/>
+        </LinearGradientBrush>
+      </Grid.Background>
+      <Image Source="{Binding Cover}" Stretch="UniformToFill" Opacity="0.74">
+        <Image.Effect><BlurEffect Radius="36" RenderingBias="Performance"/></Image.Effect>
+      </Image>
+      <Image x:Name="LibrarySeriesBackdropImage" Source="{Binding Cover}" Stretch="UniformToFill" Opacity="0.82">
+        <Image.OpacityMask>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="White" Offset="0.14"/>
+            <GradientStop Color="Transparent" Offset="0.61"/>
+          </LinearGradientBrush>
+        </Image.OpacityMask>
+      </Image>
+      <Border>
+        <Border.Background>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#B4F8F6F2" Offset="0"/>
+            <GradientStop Color="#BCF6F3EE" Offset="0.32"/>
+            <GradientStop Color="#F1F1EEE9" Offset="1"/>
+          </LinearGradientBrush>
+        </Border.Background>
+      </Border>
+    </Grid>
+    <Border Background="{StaticResource WorkspaceSidebarBackground}" IsHitTestVisible="False"
+            Visibility="{Binding Visibility, ElementName=LibrarySeriesBackdrop}"/>
+    <ui:TitleBar x:Name="WorkspaceTitleBar" Grid.ColumnSpan="2" Height="36" Title="KoeCue" CloseWindowByDoubleClickOnIcon="True">
+      <ui:TitleBar.Style>
+        <Style TargetType="ui:TitleBar" BasedOn="{StaticResource {x:Type ui:TitleBar}}">
+          <Setter Property="Background" Value="{StaticResource Deck}"/>
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Visibility, ElementName=LibrarySeriesBackdrop}" Value="Visible">
+              <Setter Property="Background" Value="Transparent"/>
+              <Setter Property="Foreground" Value="White"/>
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </ui:TitleBar.Style>
+      <ui:TitleBar.Icon>
+        <ui:ImageIcon Source="Assets/SubtitleForge.ico"/>
+      </ui:TitleBar.Icon>
+    </ui:TitleBar>
+    <DockPanel Grid.Row="1" Background="{StaticResource WorkspaceSidebarBackground}" LastChildFill="True">
       <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="16,23,10,32">
-        <Image Width="29" Height="29" Stretch="Uniform" Source="/SubtitleForge;component/Assets/SubtitleForge-Sidebar.png"/>
-        <TextBlock Text="SubtitleForge" Margin="9,0,0,0" VerticalAlignment="Center" FontWeight="Bold" Foreground="White" FontSize="16"/>
+        <Image Width="29" Height="29" Stretch="Uniform" Source="Assets/SubtitleForge-Sidebar.png"/>
+        <TextBlock Text="KoeCue" Margin="9,0,0,0" VerticalAlignment="Center" FontWeight="Bold" Foreground="White" FontSize="16"/>
       </StackPanel>
       <StackPanel DockPanel.Dock="Bottom" Margin="12,0,12,20">
         <RadioButton x:Name="SettingsNav" Content="设置" Tag="Settings" GroupName="Workspace" Click="NavigateWorkspace" Style="{StaticResource WorkspaceNav}"/>
@@ -91,44 +153,69 @@
         </RadioButton>
       </StackPanel>
     </DockPanel>
-    <DockPanel Grid.Column="1">
-      <Border DockPanel.Dock="Top" Height="49" Padding="27,0" Background="{StaticResource Deck}" BorderBrush="{StaticResource Rule}" BorderThickness="0,0,0,1">
+    <DockPanel Grid.Row="1" Grid.Column="1">
+      <Border x:Name="WorkspaceBreadcrumb" DockPanel.Dock="Top" Height="49" Padding="27,0">
+        <Border.Style>
+          <Style TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Deck}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource Rule}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding Visibility, ElementName=LibrarySeriesBackdrop}" Value="Visible">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Border.Style>
         <TextBlock VerticalAlignment="Center" Foreground="{StaticResource Quiet}" FontSize="13">
           <Run Text="工作区 / "/><Run x:Name="WorkspaceLocation" Text="作品库" Foreground="{StaticResource Ink}" FontWeight="SemiBold"/>
         </TextBlock>
       </Border>
       <Grid>
-        <ScrollViewer x:Name="LibraryPage" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer x:Name="LibraryPage" VerticalScrollBarVisibility="Auto"
+                      local:SeriesGlass.Backdrop="{Binding ElementName=LibrarySeriesBackdrop}">
+          <ScrollViewer.Style>
+            <Style TargetType="ScrollViewer">
+              <Style.Triggers>
+                <Trigger Property="Tag" Value="Series">
+                  <Setter Property="Foreground" Value="{StaticResource SeriesGlassInk}"/>
+                </Trigger>
+              </Style.Triggers>
+            </Style>
+          </ScrollViewer.Style>
           <StackPanel Margin="34,24,34,24">
-            <DockPanel Margin="0,0,0,22">
+            <DockPanel x:Name="LibraryOverviewHeader" Margin="0,0,0,22">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <ui:Button x:Name="NewLibrarySeriesButton" Content="新建系列" Click="CreateLibrarySeries" Style="{StaticResource WorkspaceButton}" Margin="0,0,9,0"/>
-                <ui:Button Content="打开项目…" Icon="{ui:SymbolIcon FolderOpen24}" Click="OpenProjectClick" Style="{StaticResource WorkspaceButton}" Margin="0,0,9,0"/>
-                <ui:Button x:Name="NewProjectButton" Content="新建项目" Icon="{ui:SymbolIcon Add24}" Click="NewWorkspaceProject" Appearance="Primary" Style="{StaticResource WorkspaceButton}"/>
+                <ui:Button x:Name="NewLibrarySeriesButton" Content="新建系列" Click="CreateLibrarySeries" Style="{StaticResource LibraryActionButton}" Margin="0,0,9,0"/>
+                <ui:Button Content="打开项目…" Icon="{ui:SymbolIcon FolderOpen24}" Click="OpenProjectClick" Style="{StaticResource LibraryActionButton}" Margin="0,0,9,0"/>
+                <ui:Button x:Name="NewProjectButton" Content="新建项目" Icon="{ui:SymbolIcon Add24}" Click="NewWorkspaceProject" Appearance="Primary" Style="{StaticResource LibraryActionButton}"/>
               </StackPanel>
               <StackPanel>
                 <TextBlock Text="作品库" Style="{StaticResource WorkspaceHeading}"/>
-                                    <TextBlock Style="{StaticResource WorkspaceHint}" Margin="0,6,0,0"><Run Language="zh-cn" Text="在这里可以自由查看已保存的项目"/></TextBlock>
+                                    <TextBlock Style="{StaticResource LibraryHint}" Margin="0,6,0,0"><Run Language="zh-cn" Text="在这里可以自由查看已保存的项目"/></TextBlock>
                                 </StackPanel>
             </DockPanel>
-            <Border x:Name="LibrarySeriesDetail" Style="{StaticResource WorkspacePanel}" Visibility="Collapsed" Padding="16" Margin="0,0,0,18">
+            <Border x:Name="LibrarySeriesDetail" Visibility="Collapsed" Padding="0,7,0,10" Margin="0,0,0,23">
               <StackPanel>
                 <ui:Button x:Name="BackFromLibrarySeriesButton" Content="返回作品库" Click="BackFromLibrarySeries"
-                           Style="{StaticResource WorkspaceButton}" HorizontalAlignment="Left" Margin="0,0,0,12"/>
+                           Icon="{ui:SymbolIcon ArrowLeft24}" Style="{StaticResource LibraryActionButton}" HorizontalAlignment="Left" Margin="0,0,0,21"/>
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-                    <ui:Button x:Name="AddLibrarySeriesProjectsButton" Content="添加项目" Click="AddLibrarySeriesProjects" Appearance="Primary" Style="{StaticResource WorkspaceButton}"/>
-                    <ui:Button x:Name="RenameLibrarySeriesButton" Content="重命名" Click="RenameLibrarySeries" Style="{StaticResource WorkspaceButton}" Margin="8,0,0,0"/>
-                    <ui:Button Content="删除系列" Click="DeleteLibrarySeries" Style="{StaticResource WorkspaceButton}" Margin="8,0,0,0"/>
+                    <ui:Button x:Name="AddLibrarySeriesProjectsButton" Content="添加项目" Click="AddLibrarySeriesProjects" Appearance="Primary" Style="{StaticResource LibraryActionButton}"/>
+                    <ui:Button x:Name="RenameLibrarySeriesButton" Content="重命名" Click="RenameLibrarySeries" Style="{StaticResource LibraryActionButton}" Margin="8,0,0,0"/>
+                    <ui:Button Content="删除系列" Click="DeleteLibrarySeries" Style="{StaticResource LibraryActionButton}" Margin="8,0,0,0"/>
                   </StackPanel>
                   <StackPanel>
-                    <TextBlock x:Name="LibrarySeriesTitle" FontSize="27" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="LibrarySeriesSummary" Style="{StaticResource WorkspaceHint}" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="LibrarySeriesTitle" FontSize="34" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    <TextBlock x:Name="LibrarySeriesSummary" Style="{StaticResource LibraryHint}" Margin="0,5,0,0"/>
                   </StackPanel>
                 </DockPanel>
               </StackPanel>
             </Border>
-            <Border x:Name="ResumeProject" Background="#DFE9F6" BorderBrush="#C6D7EB" BorderThickness="1" CornerRadius="10" Padding="13" Margin="0,0,0,21" Visibility="Collapsed">
+            <Border x:Name="ResumeProject" Background="#DFE9F6" BorderBrush="#C6D7EB" BorderThickness="1" CornerRadius="10" Padding="13" Margin="0,0,0,21" Visibility="Collapsed"
+                    ContextMenu="{StaticResource LibraryProjectMenu}">
               <Grid>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="34*"/>
@@ -149,8 +236,9 @@
                           AutomationProperties.Name="作品库视图" Style="{StaticResource DefaultComboBoxStyle}">
                   <ComboBoxItem Content="按系列"/>
                   <ComboBoxItem Content="全部项目"/>
+                  <ComboBoxItem Content="收藏项目" Tag="Favorites"/>
                 </ComboBox>
-                <TextBox x:Name="LibrarySearch" MinWidth="160" Style="{StaticResource ProjectSearch}" TextChanged="FilterLibrary" AutomationProperties.Name="搜索系列或项目"/>
+                <TextBox x:Name="LibrarySearch" MinWidth="160" Style="{StaticResource ProjectSearch}" TextChanged="FilterLibrary"/>
                 <ComboBox x:Name="LibraryFilter" Width="122" Margin="8,0,0,0" SelectedIndex="0" SelectionChanged="FilterLibrary" AutomationProperties.Name="按状态筛选" Style="{StaticResource DefaultComboBoxStyle}">
                   <ComboBoxItem Content="所有状态"/>
                   <ComboBoxItem Content="编辑中"/>
@@ -158,9 +246,9 @@
                   <ComboBoxItem Content="已导出 SRT"/>
                 </ComboBox>
               </StackPanel>
-              <TextBlock x:Name="LibraryCount" Style="{StaticResource WorkspaceHint}" VerticalAlignment="Center"/>
+              <TextBlock x:Name="LibraryCount" Style="{StaticResource LibraryHint}" VerticalAlignment="Center"/>
             </DockPanel>
-            <TextBlock x:Name="LibrarySeriesNotice" Foreground="#8C421B" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
+            <TextBlock x:Name="LibrarySeriesNotice" Style="{StaticResource LibraryNotice}" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
             <StackPanel x:Name="LibrarySeriesSection" Visibility="Collapsed">
               <TextBlock Text="系列" Style="{StaticResource WorkspaceSubhead}" Margin="0,6,0,9"/>
               <ItemsControl x:Name="LibrarySeriesCards">
@@ -185,10 +273,10 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
-            <Border x:Name="LibraryEmpty" Style="{StaticResource WorkspacePanel}" Padding="24" Visibility="Collapsed">
+            <Border x:Name="LibraryEmpty" Style="{StaticResource LibraryEmptyPanel}" Padding="24" Visibility="Collapsed">
               <StackPanel HorizontalAlignment="Center">
                 <TextBlock x:Name="LibraryEmptyTitle" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                <TextBlock x:Name="LibraryEmptyHint" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,0"/>
+                <TextBlock x:Name="LibraryEmptyHint" Style="{StaticResource LibraryHint}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,6,0,0"/>
               </StackPanel>
             </Border>
             <TextBlock x:Name="LibraryProjectsLabel" Style="{StaticResource WorkspaceSubhead}" Margin="0,8,0,9" Visibility="Collapsed"/>
@@ -199,25 +287,30 @@
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
                   <Grid>
-                    <Button Style="{StaticResource ProjectCard}" Click="OpenLibraryProject" AutomationProperties.Name="{Binding DisplayTitle}" ToolTip="{Binding Path}">
+                    <Button Style="{StaticResource ProjectCard}" Click="OpenLibraryProject" AutomationProperties.Name="{Binding DisplayTitle}" ToolTip="{Binding Path}"
+                            ContextMenu="{StaticResource LibraryProjectMenu}">
                       <StackPanel>
-                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ProjectCover}" Height="127" IsTabStop="False"/>
+                        <ContentControl x:Name="LibraryProjectCover" Content="{Binding}" ContentTemplate="{StaticResource ProjectCover}" Height="127" IsTabStop="False"/>
                         <StackPanel Margin="11,9,11,10">
                           <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                           <DockPanel Margin="0,7,0,0" LastChildFill="False">
                             <TextBlock Text="{Binding Status}" Style="{StaticResource ProjectTag}" DockPanel.Dock="Left"/>
-                            <TextBlock Text="{Binding DateLabel}" Foreground="{StaticResource Quiet}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding DateLabel}" Style="{StaticResource LibraryHint}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center"/>
                           </DockPanel>
                         </StackPanel>
                       </StackPanel>
                     </Button>
-                    <Border Background="#EB172737" CornerRadius="4" Padding="6,3" Margin="9,8,0,0"
+                    <Border x:Name="ProjectEpisodeBadge" Background="#EB172737" CornerRadius="4" Padding="6,3"
                             HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
                       <Border.Style>
                         <Style TargetType="Border">
+                          <Setter Property="Margin" Value="9,8,0,0"/>
                           <Style.Triggers>
                             <DataTrigger Binding="{Binding EpisodeNumber}" Value="{x:Null}">
                               <Setter Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                              <Setter Property="Margin" Value="36,8,0,0"/>
                             </DataTrigger>
                           </Style.Triggers>
                         </Style>
@@ -225,13 +318,14 @@
                       <TextBlock Text="{Binding EpisodeNumber, StringFormat='第 {0} 集'}" Foreground="White" FontSize="12"/>
                     </Border>
                     <ui:Button Content="⋯" Click="ShowLibraryProjectMenu" ContextMenu="{StaticResource LibraryProjectMenu}"
-                               Style="{StaticResource WorkspaceButton}" Appearance="Secondary" Height="28" Width="33" Padding="0" FontSize="17"
-                               Margin="0,8,18,0" HorizontalAlignment="Right" VerticalAlignment="Top" AutomationProperties.Name="项目系列操作"/>
+                               local:SeriesGlass.Backdrop="{Binding ElementName=LibraryProjectCover}"
+                               Style="{StaticResource LibraryActionButton}" Appearance="Secondary" Height="28" Width="33" Padding="0" FontSize="17"
+                               Margin="0,8,18,0" HorizontalAlignment="Right" VerticalAlignment="Top" AutomationProperties.Name="作品操作"/>
                   </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBlock Text="作品库保存项目和字幕，视频从原文件读取。" Style="{StaticResource WorkspaceHint}" Margin="0,11,0,0"/>
+            <TextBlock Text="作品库保存项目和字幕，视频从原文件读取。" Style="{StaticResource LibraryHint}" Margin="0,11,0,0"/>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer x:Name="TasksPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
@@ -247,7 +341,7 @@
                     <ui:Button x:Name="StopWorkspaceTaskButton" DockPanel.Dock="Right" Content="停止" Click="StopWorkspaceTask" Style="{StaticResource WorkspaceButton}"/>
                     <StackPanel Margin="0,0,12,0">
                       <TextBlock x:Name="ActiveTaskTitle" FontWeight="SemiBold"/>
-                      <TextBlock x:Name="ActiveTaskDetail" Style="{StaticResource WorkspaceHint}" Margin="0,3,0,0"/>
+                      <TextBlock x:Name="ActiveTaskDetail" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
                     </StackPanel>
                   </DockPanel>
                   <ProgressBar x:Name="ActiveTaskProgress" Height="7" Margin="0,12,0,0" Foreground="{StaticResource Accent}" Background="{StaticResource Well}"/>
@@ -334,10 +428,48 @@
             <Border Style="{StaticResource WorkspacePanel}" Padding="20" Margin="0,15,0,0">
               <StackPanel>
                 <TextBlock Text="本地模型" Style="{StaticResource WorkspaceSubhead}"/>
-                <TextBlock Text="语音识别 · Whisper Small" FontWeight="SemiBold" Margin="0,13,0,0"/>
-                <TextBlock x:Name="SettingsSpeechModel" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                <DockPanel Margin="0,13,0,0">
+                  <ComboBox x:Name="SettingsSpeechRecognizer" DockPanel.Dock="Right" Width="166" MinHeight="32"
+                            SelectedValuePath="Tag" SelectionChanged="ChangeSpeechRecognizer"
+                            AutomationProperties.Name="语音识别模型" Style="{StaticResource DefaultComboBoxStyle}">
+                    <ComboBoxItem Content="Whisper Small" Tag="whisper"/>
+                    <ComboBoxItem Content="Qwen3-ASR 1.7B" Tag="qwen"/>
+                  </ComboBox>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="语音识别模型" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="SettingsSpeechModel" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+                <DockPanel Margin="0,13,0,0">
+                  <ComboBox x:Name="SettingsSpeechDevice" DockPanel.Dock="Right" Width="166" MinHeight="32"
+                            SelectedValuePath="Tag" SelectionChanged="ChangeSpeechDevice"
+                            AutomationProperties.Name="语音识别设备" Style="{StaticResource DefaultComboBoxStyle}">
+                    <ComboBoxItem Content="自动" Tag="auto"/>
+                    <ComboBoxItem Content="CPU" Tag="cpu"/>
+                    <ComboBoxItem Content="NVIDIA GPU" Tag="cuda"/>
+                  </ComboBox>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="语音识别设备" FontWeight="SemiBold"/>
+                    <TextBlock Text="应用于整段识别和单行重识别。自动模式优先使用 NVIDIA GPU，不可用时改用 CPU。"
+                               Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </DockPanel>
                 <TextBlock Text="字幕翻译 · 混元 Hy-MT3 1.8B" FontWeight="SemiBold" Margin="0,13,0,0"/>
                 <TextBlock x:Name="SettingsTranslationModel" Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                <DockPanel Margin="0,13,0,0">
+                  <ComboBox x:Name="SettingsTranslationDevice" DockPanel.Dock="Right" Width="166" MinHeight="32"
+                            SelectedValuePath="Tag" SelectionChanged="ChangeTranslationDevice"
+                            AutomationProperties.Name="字幕翻译设备" Style="{StaticResource DefaultComboBoxStyle}">
+                    <ComboBoxItem Content="自动" Tag="auto"/>
+                    <ComboBoxItem Content="CPU" Tag="cpu"/>
+                    <ComboBoxItem Content="NVIDIA GPU" Tag="cuda"/>
+                  </ComboBox>
+                  <StackPanel Margin="0,0,12,0">
+                    <TextBlock Text="字幕翻译设备" FontWeight="SemiBold"/>
+                    <TextBlock Text="应用于整段翻译、单行重译和选段合译。自动模式优先使用 NVIDIA GPU，不可用时改用 CPU。"
+                               Style="{StaticResource WorkspaceHint}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                  </StackPanel>
+                </DockPanel>
               </StackPanel>
             </Border>
             <TextBlock x:Name="WorkspaceNotice" TextWrapping="Wrap" Foreground="#8C421B" Margin="0,10,0,0"/>
@@ -1126,5 +1258,4 @@
       </Grid>
     </DockPanel>
   </Grid>
-  </DockPanel>
 </ui:FluentWindow>

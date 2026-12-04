@@ -52,6 +52,7 @@ public partial class MainWindow
         using var job = new CancellationTokenSource();
         int revision = _documentRevision;
         string outcome = "已取消";
+        string? speechDevice = null;
         _translationJob = job;
         _recognizingSpeech = true;
         BeginWorkspaceTask("重识别字幕片段");
@@ -62,7 +63,12 @@ public partial class MainWindow
         try
         {
             var segments = await LocalSpeechRecognizer.RecognizeAsync(video, _durationMs, _ => { }, job.Token,
-                (target.StartMs, end));
+                (target.StartMs, end), (string)SettingsSpeechDevice.SelectedValue, device =>
+                {
+                    speechDevice = device;
+                    StatusText.Text = $"正在重识别第 {row.Number} 行 · {device}";
+                    UpdateWorkspaceTask(StatusText.Text);
+                }, recognizer: (string)SettingsSpeechRecognizer.SelectedValue);
             while (_editingCell)
                 await Task.Delay(120, job.Token);
             job.Token.ThrowIfCancellationRequested();
@@ -129,7 +135,7 @@ public partial class MainWindow
             _recognizingSpeech = false;
             _translationJob = null;
             RefreshTranslateAction();
-            FinishWorkspaceTask(outcome);
+            FinishWorkspaceTask(speechDevice is null ? outcome : $"{outcome} · 语音识别 {speechDevice}");
         }
     }
 }

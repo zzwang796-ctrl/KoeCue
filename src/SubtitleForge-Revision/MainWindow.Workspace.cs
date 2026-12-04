@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
@@ -81,6 +82,85 @@ public partial class MainWindow
             OpenWorkspaceProject(project.Path);
     }
 
+    private void ToggleLibraryFavorite(object sender, RoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement { DataContext: ProjectCardInfo project })
+            return;
+
+        var previousFavorites = _workspace.FavoriteProjects;
+        var saved = SaveWorkspace(state =>
+        {
+            previousFavorites = state.FavoriteProjects;
+            state.FavoriteProjects = previousFavorites.FindAll(path =>
+                !string.Equals(path, project.Path, StringComparison.OrdinalIgnoreCase));
+            if (!project.IsFavorite)
+                state.FavoriteProjects.Add(project.Path);
+        });
+        if (!saved)
+        {
+            _workspace.FavoriteProjects = previousFavorites;
+            ShowProblem("无法更新收藏", WorkspaceNotice.Text);
+        }
+        RefreshLibrary();
+    }
+
+    private void DeleteLibraryProject(object sender, RoutedEventArgs args)
+    {
+        if (sender is not FrameworkElement { DataContext: ProjectCardInfo project })
+            return;
+
+        var path = project.Path;
+        bool current = string.Equals(path, _projectPath, StringComparison.OrdinalIgnoreCase);
+        if ((current && _videoLoaded is not null) ||
+            (_activeTaskKind is not null && string.Equals(path, _activeTaskProject, StringComparison.OrdinalIgnoreCase)))
+        {
+            ShowProblem("暂时无法删除作品", "请等此作品加载或处理完成后再删除。");
+            return;
+        }
+
+        var message = $"删除「{project.Title}」？\n{path}\n\n项目文件将从磁盘删除。源视频、已导出的 SRT 和现有项目备份会保留。";
+        if (current && _dirty)
+            message += "\n当前未保存的修改会丢失。";
+        if (ShowAppMessage(message, "删除作品", MessageBoxButton.OKCancel, MessageBoxImage.Warning,
+                MessageBoxResult.Cancel) != MessageBoxResult.OK)
+            return;
+
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            ShowProblem("无法删除作品", error.Message);
+            return;
+        }
+
+        if (current)
+        {
+            ClearMedia();
+            SetDocument([], null, null, 0, 0, _workspace.PreviewMode);
+            StatusText.Text = "打开视频或导入 SRT 开始制作";
+        }
+        var saved = SaveWorkspace(state =>
+        {
+            state.RecentProjects.RemoveAll(item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));
+            state.FavoriteProjects.RemoveAll(item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));
+            state.Exports.RemoveAll(item => string.Equals(item.ProjectPath, path, StringComparison.OrdinalIgnoreCase));
+            foreach (var series in state.Series)
+                series.Episodes.RemoveAll(episode => SameProject(episode, path));
+            for (int index = 0; index < state.Tasks.Count; index++)
+            {
+                var task = state.Tasks[index];
+                if (string.Equals(task.ProjectPath, path, StringComparison.OrdinalIgnoreCase))
+                    state.Tasks[index] = task with { ProjectPath = null };
+            }
+        });
+        RefreshLibrary();
+        RefreshTaskPage();
+        if (!saved)
+            ShowProblem("作品已删除", WorkspaceNotice.Text);
+    }
+
     private void OpenTaskProject(object sender, RoutedEventArgs args)
     {
         if (sender is FrameworkElement { DataContext: WorkspaceTask { ProjectPath: { } path } })
@@ -105,7 +185,8 @@ public partial class MainWindow
         }
         var episodes = _workspace.Series.SelectMany(series => series.Episodes)
             .ToLookup(episode => episode.ProjectPath, StringComparer.OrdinalIgnoreCase);
-        _libraryProjects = _workspace.RecentProjects.Concat(localFiles).Concat(episodes.Select(group => group.Key))
+        var favorites = _workspace.FavoriteProjects.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _libraryProjects = _workspace.RecentProjects.Concat(localFiles).Concat(episodes.Select(group => group.Key)).Concat(favorites)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(File.Exists)
             .Select(ReadProjectCard)
@@ -116,6 +197,7 @@ public partial class MainWindow
             var episode = episodes[project.Path].FirstOrDefault();
             project.InSeries = episode is not null;
             project.EpisodeNumber = episode?.Number;
+            project.IsFavorite = favorites.Contains(project.Path);
         }
         var recentPath = _workspace.RecentProjects.FirstOrDefault();
         var featured = _libraryProjects.FirstOrDefault(project =>
@@ -161,18 +243,22 @@ public partial class MainWindow
         var query = LibrarySearch.Text.Trim();
         var status = LibraryFilter.SelectedIndex > 0 ? (string?)((ComboBoxItem)LibraryFilter.SelectedItem).Content : null;
         var activeSeries = FindOpenSeries();
+        var favoritesOnly = activeSeries is null && LibraryView.SelectedItem is ComboBoxItem { Tag: "Favorites" };
         var grouped = activeSeries is null && LibraryView.SelectedIndex == 0;
         var byPath = _libraryProjects.ToDictionary(project => project.Path, StringComparer.OrdinalIgnoreCase);
+        ProjectCardInfo? SeriesCover(LibrarySeries series) =>
+            series.OrderedEpisodes().FirstOrDefault() is { } first ? byPath.GetValueOrDefault(first.ProjectPath) : null;
         var seriesCards = grouped ? _workspace.Series
             .Where(series => series.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
                 (status is null || series.Episodes.Any(episode => byPath.GetValueOrDefault(episode.ProjectPath)?.Status == status)))
             .OrderBy(series => series.Name, StringComparer.CurrentCultureIgnoreCase)
-            .Select(series => new LibrarySeriesCard(series.Id, series.Name, series.Episodes.Count,
-                series.OrderedEpisodes().FirstOrDefault() is { } first ? byPath.GetValueOrDefault(first.ProjectPath) : null))
+            .Select(series => new LibrarySeriesCard(series.Id, series.Name, series.Episodes.Count, SeriesCover(series)))
             .ToArray() : [];
         IEnumerable<ProjectCardInfo> projects = _libraryProjects;
         if (activeSeries is not null)
             projects = activeSeries.OrderedEpisodes().Select(episode => byPath.GetValueOrDefault(episode.ProjectPath)).OfType<ProjectCardInfo>();
+        else if (favoritesOnly)
+            projects = projects.Where(project => project.IsFavorite);
         else if (grouped && query.Length == 0)
         {
             var filed = _workspace.Series.SelectMany(series => series.Episodes).Select(episode => episode.ProjectPath)
@@ -188,17 +274,30 @@ public partial class MainWindow
         LibraryProjectsLabel.Visibility = matches.Length == 0 || seriesCards.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         LibraryProjectsLabel.Text = query.Length == 0 ? "未归类项目" : "匹配的项目";
 
+        LibraryOverviewHeader.Visibility = activeSeries is null ? Visibility.Visible : Visibility.Collapsed;
         LibrarySeriesDetail.Visibility = activeSeries is null ? Visibility.Collapsed : Visibility.Visible;
+        LibrarySeriesBackdrop.DataContext = activeSeries is null ? null : SeriesCover(activeSeries);
+        var seriesTag = activeSeries is null ? null : "Series";
+        if (!Equals(LibraryPage.Tag, seriesTag))
+        {
+            LibraryPage.Tag = seriesTag;
+            AutomationProperties.SetName(LibrarySearch, activeSeries is null ? "搜索系列或项目" : "搜索本系列");
+            LibraryFilter.SetResourceReference(StyleProperty, activeSeries is null ? "DefaultComboBoxStyle" : "SeriesGlassFilter");
+        }
         LibrarySeriesTitle.Text = activeSeries?.Name ?? "";
         LibrarySeriesSummary.Text = activeSeries is null ? "" : $"已收录 {activeSeries.Episodes.Count} 个项目";
         LibraryView.Visibility = activeSeries is null ? Visibility.Visible : Visibility.Collapsed;
-        ResumeProject.Visibility = activeSeries is null && ResumeProject.DataContext is not null ? Visibility.Visible : Visibility.Collapsed;
-        LibraryCount.Text = seriesCards.Length == 0 ? $"{matches.Length} 个项目" : $"{seriesCards.Length} 个系列 · {matches.Length} 个项目";
+        ResumeProject.Visibility = activeSeries is null && !favoritesOnly && ResumeProject.DataContext is not null ? Visibility.Visible : Visibility.Collapsed;
+        LibraryCount.Visibility = activeSeries is not null && query.Length == 0 && status is null ? Visibility.Collapsed : Visibility.Visible;
+        LibraryCount.Text = activeSeries is not null ? $"找到 {matches.Length} 个项目" :
+            seriesCards.Length == 0 ? $"{matches.Length} 个项目" : $"{seriesCards.Length} 个系列 · {matches.Length} 个项目";
         LibraryEmpty.Visibility = matches.Length == 0 && seriesCards.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         LibraryEmptyTitle.Text = activeSeries is not null && query.Length == 0 && status is null ? "系列中没有可显示的项目" :
+            favoritesOnly && query.Length == 0 && status is null ? "还没有收藏的项目" :
             _libraryProjects.Length == 0 ? "作品库里还没有项目" : "没有匹配的项目";
         LibraryEmptyHint.Text = activeSeries is not null && query.Length == 0 && status is null ? "点击「添加项目」收录已有项目。" :
-            _libraryProjects.Length == 0 ? "新建并保存项目，或打开已有的 SubtitleForge 项目。" : "试试其他搜索词，或切回所有状态。";
+            favoritesOnly && query.Length == 0 && status is null ? "右键点击作品卡片，选择「收藏作品」。" :
+            _libraryProjects.Length == 0 ? "新建并保存项目，或打开已有的 KoeCue 项目。" : "试试其他搜索词，或切回所有状态。";
     }
 
     private async Task LoadCoversAsync(ProjectCardInfo? featured, ProjectCardInfo[] projects)
@@ -295,10 +394,22 @@ public partial class MainWindow
         _refreshingSettings = true;
         SettingsPreview.SelectedIndex = _previewMode switch { "Original" => 1, "Translation" => 2, _ => 0 };
         _refreshingSettings = false;
-        var speechModel = Path.Combine(AppContext.BaseDirectory, "Models", "faster-whisper-small");
-        SettingsSpeechModel.Text = File.Exists(Path.Combine(speechModel, "model.bin")) ? speechModel : "未找到本地语音模型";
+        RefreshSpeechModelStatus();
         var translationModel = _translationModel ?? Path.Combine(AppContext.BaseDirectory, "Models", LocalSubtitleTranslator.ModelFileName);
         SettingsTranslationModel.Text = File.Exists(translationModel) ? translationModel : "未找到本地翻译模型";
+    }
+
+    private void RefreshSpeechModelStatus()
+    {
+        if (SettingsSpeechRecognizer.SelectedValue is "qwen")
+        {
+            SettingsSpeechModel.Text = LocalSpeechRecognizer.MissingQwenComponent() is { } missing
+                ? $"Qwen3-ASR-1.7B 尚未安装完整。缺少 {missing}"
+                : "Qwen3-ASR-1.7B 和时间戳对齐模型已安装。";
+            return;
+        }
+        var model = Path.Combine(AppContext.BaseDirectory, "Models", LocalSpeechRecognizer.WhisperModelFolder);
+        SettingsSpeechModel.Text = File.Exists(Path.Combine(model, "model.bin")) ? model : "未找到 Whisper Small 模型";
     }
 
     private void ChangeWorkspacePreview(object sender, SelectionChangedEventArgs args)
@@ -405,6 +516,7 @@ public partial class MainWindow
                 state.Exports is not null && state.Tasks is not null)
             {
                 state.Series ??= [];
+                state.FavoriteProjects ??= [];
                 return state;
             }
         }
@@ -470,7 +582,11 @@ public partial class MainWindow
         public string ProjectFolder { get; set; } = "";
         public string PreviewMode { get; set; } = "Bilingual";
         public bool AsmrMode { get; set; }
+        public string SpeechRecognizer { get; set; } = "whisper";
+        public string SpeechDevice { get; set; } = "auto";
+        public string TranslationDevice { get; set; } = "auto";
         public List<string> RecentProjects { get; set; } = [];
+        public List<string> FavoriteProjects { get; set; } = [];
         public List<WorkspaceExport> Exports { get; set; } = [];
         public List<WorkspaceTask> Tasks { get; set; } = [];
         public List<LibrarySeries> Series { get; set; } = [];
@@ -490,6 +606,8 @@ public partial class MainWindow
         public string Path { get; } = path;
         public string Title { get; } = title;
         public bool InSeries { get; set; }
+        public bool IsFavorite { get; set; }
+        public string FavoriteAction => IsFavorite ? "取消收藏" : "收藏作品";
         public int? EpisodeNumber { get; set; }
         public string DisplayTitle => EpisodeNumber is { } number ? $"第 {number} 集 · {Title}" : Title;
         public DateTime Modified { get; } = modified;

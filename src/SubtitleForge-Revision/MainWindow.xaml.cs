@@ -44,6 +44,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _workspace = ReadWorkspace(workspacePath, defaultProjectFolder);
         InitializeComponent();
         SettingsTranslationMode.SelectedIndex = _workspace.AsmrMode ? 1 : 0;
+        SettingsSpeechRecognizer.SelectedValue = _workspace.SpeechRecognizer == "qwen" ? "qwen" : "whisper";
+        SettingsSpeechDevice.SelectedValue = _workspace.SpeechDevice is "cpu" or "cuda" ? _workspace.SpeechDevice : "auto";
+        SettingsTranslationDevice.SelectedValue = _workspace.TranslationDevice is "cpu" or "cuda" ? _workspace.TranslationDevice : "auto";
         SubtitleTable.ItemsSource = _editor.Rows;
         _editor.Rows.CollectionChanged += (_, args) =>
         {

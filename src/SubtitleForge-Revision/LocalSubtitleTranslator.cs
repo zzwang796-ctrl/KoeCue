@@ -1,8 +1,12 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using LLama;
+using LLama.Abstractions;
 using LLama.Common;
+using LLama.Exceptions;
+using LLama.Native;
 using LLama.Sampling;
 
 namespace SubtitleForge;
@@ -11,22 +15,39 @@ public sealed class LocalSubtitleTranslator : IDisposable
 {
     public const string ModelFileName = "Hy-MT3-1.8B-Q4_K_M.gguf";
     internal const uint NaturalContextSize = 2048;
+    internal const uint RevisionContextSize = 1536;
     private readonly uint _contextSize;
 
     private readonly LLamaWeights _weights;
     private readonly StatelessExecutor _executor;
+    internal string DeviceStatus { get; }
 
-    public LocalSubtitleTranslator(string modelPath) : this(modelPath, 1536)
+    static LocalSubtitleTranslator()
+    {
+        var cudaBackend = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64", "native", "cuda12");
+        if (File.Exists(Path.Combine(cudaBackend, "ggml-cuda.dll")))
+            NativeLibraryConfig.LLama.WithSelectingPolicy(new PackagedCudaPolicy());
+    }
+
+    public LocalSubtitleTranslator(string modelPath) : this(modelPath, RevisionContextSize)
     {
     }
 
-    internal LocalSubtitleTranslator(string modelPath, uint contextSize)
+    internal LocalSubtitleTranslator(string modelPath, uint contextSize) : this(modelPath, contextSize, null, "CPU")
+    {
+    }
+
+    private LocalSubtitleTranslator(string modelPath, uint contextSize, string? cudaDevice, string deviceStatus)
     {
         _contextSize = contextSize;
+        DeviceStatus = deviceStatus;
         var parameters = new ModelParams(modelPath)
         {
             ContextSize = _contextSize,
-            GpuLayerCount = 0,
+            Devices = cudaDevice is null ? [] : [cudaDevice],
+            GpuLayerCount = cudaDevice is null ? 0 : int.MaxValue,
+            NoKqvOffload = cudaDevice is null,
+            OpOffload = cudaDevice is not null,
             Threads = Math.Clamp(Environment.ProcessorCount / 2, 1, 8)
         };
         _weights = LLamaWeights.LoadFromFile(parameters);
@@ -38,6 +59,51 @@ public sealed class LocalSubtitleTranslator : IDisposable
         {
             _weights.Dispose();
             throw;
+        }
+    }
+
+    internal static Task<LocalSubtitleTranslator> OpenAsync(
+        string modelPath, uint contextSize, string device, CancellationToken token) => Task.Run(() =>
+    {
+        if (device == "cpu")
+            return new LocalSubtitleTranslator(modelPath, contextSize);
+
+        string reason = "未检测到可用的 NVIDIA CUDA 设备";
+        for (nuint index = 0; index < NativeApi.ggml_backend_dev_count(); index++)
+        {
+            var name = Marshal.PtrToStringAnsi(NativeApi.ggml_backend_dev_name(NativeApi.ggml_backend_dev_get(index)));
+            if (name is null || !name.StartsWith("CUDA", StringComparison.Ordinal))
+                continue;
+
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                return new LocalSubtitleTranslator(modelPath, contextSize, name, $"NVIDIA GPU（{name}）");
+            }
+            catch (RuntimeError error)
+            {
+                reason = $"CUDA 无法加载模型或推理上下文：{error.Message}";
+                break;
+            }
+        }
+
+        token.ThrowIfCancellationRequested();
+        if (device == "cuda")
+            throw new InvalidOperationException($"{reason}。请检查 NVIDIA 驱动、CUDA 运行库和显存，或在设置中选择 CPU。");
+        return new LocalSubtitleTranslator(modelPath, contextSize, null, $"CPU（{reason}）");
+    }, token);
+
+    private sealed class PackagedCudaPolicy : INativeLibrarySelectingPolicy
+    {
+        public IEnumerable<INativeLibrary> Apply(NativeLibraryConfig.Description description, SystemInfo systemInfo,
+            NativeLogConfig.LLamaLogCallback? logCallback)
+        {
+            // Reuse the app-local CUDA runtime installed for speech recognition.
+            var runtime = Path.Combine(AppContext.BaseDirectory, "SpeechRuntime", "CudaRuntime");
+            foreach (var file in new[] { "cudart64_12.dll", "cublasLt64_12.dll", "cublas64_12.dll" })
+                NativeLibrary.TryLoad(Path.Combine(runtime, file), out _);
+            return new DefaultNativeLibrarySelectingPolicy().Apply(
+                description, systemInfo with { CudaMajorVersion = 12 }, logCallback);
         }
     }
 
@@ -171,10 +237,12 @@ public static class SubtitleTranslation
     private static bool NeedsTranslation(string original, string translation) =>
         !string.IsNullOrWhiteSpace(original) && string.IsNullOrWhiteSpace(translation);
 
-    public static bool TryApply(SubtitleRow? current, SubtitleData requested, string translated)
+    public static bool TryApply(SubtitleRow? current, SubtitleData requested, string translated, bool replaceExisting = false)
     {
         if (current is null || current.Id != requested.Id || current.Original != requested.Original ||
-            !NeedsTranslation(current) || string.IsNullOrWhiteSpace(translated))
+            string.IsNullOrWhiteSpace(current.Original) || string.IsNullOrWhiteSpace(translated))
+            return false;
+        if (replaceExisting ? current.Translation != requested.Translation : !string.IsNullOrWhiteSpace(current.Translation))
             return false;
         current.Translation = translated.Trim();
         return true;

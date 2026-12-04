@@ -4,7 +4,6 @@ import sys
 
 import av
 import numpy as np
-from faster_whisper import WhisperModel
 
 
 SAMPLE_RATE = 16000
@@ -42,7 +41,9 @@ def decode_clip(video_path, start, end):
     return audio if copied else audio[:0]
 
 
-def main(video_path, model_path, *clip):
+def main(video_path, model_path, *clip, device="cpu"):
+    from faster_whisper import WhisperModel
+
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
     start_ms = 0
@@ -59,8 +60,8 @@ def main(video_path, model_path, *clip):
 
     model = WhisperModel(
         model_path,
-        device="cpu",
-        compute_type="int8",
+        device=device,
+        compute_type="int8_float16" if device == "cuda" else "int8",
         cpu_threads=min(6, os.cpu_count() or 1),
         local_files_only=True,
     )
@@ -83,4 +84,17 @@ def main(video_path, model_path, *clip):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    device = os.environ.get("KOECUE_SPEECH_DEVICE", "cpu")
+    try:
+        main(*sys.argv[1:], device=device)
+    except (RuntimeError, ValueError) as error:
+        diagnostic = str(error).lower()
+        if device != "cuda" or not any(
+            marker in diagnostic for marker in (
+                "cuda failed", "cuda error", "cuda driver", "cuda device", "with cuda",
+                "cublas", "cudnn", "int8_float16",
+            )
+        ):
+            raise
+        print(str(error), file=sys.stderr)
+        sys.exit(3)

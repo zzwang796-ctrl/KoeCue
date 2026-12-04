@@ -185,7 +185,7 @@ public partial class MainWindow
 
     private void OpenProjectClick(object sender, RoutedEventArgs args)
     {
-        var dialog = new OpenFileDialog { Filter = "SubtitleForge 项目|*.subtitleforge.json|JSON 文件|*.json" };
+        var dialog = new OpenFileDialog { Filter = "KoeCue 项目|*.subtitleforge.json|JSON 文件|*.json" };
         if (dialog.ShowDialog(this) == true)
             OpenProjectFile(dialog.FileName);
     }
@@ -260,7 +260,7 @@ public partial class MainWindow
         var basename = _videoPath is null ? "字幕项目" : Path.GetFileNameWithoutExtension(_videoPath);
         var dialog = new SaveFileDialog
         {
-            Filter = "SubtitleForge 项目|*.subtitleforge.json", DefaultExt = ".subtitleforge.json",
+            Filter = "KoeCue 项目|*.subtitleforge.json", DefaultExt = ".subtitleforge.json",
             AddExtension = true, FileName = basename + ".subtitleforge.json",
             InitialDirectory = _projectPath is null ? ProjectSaveFolder() : Path.GetDirectoryName(_projectPath)
         };
@@ -394,7 +394,7 @@ public partial class MainWindow
         if (missing > 0 && ShowAppMessage($"有 {missing} 条字幕缺少译文。这些行将仅导出原文，是否继续？",
                 "检查缺译字幕", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
-        var basename = _videoPath is null ? "SubtitleForge" : Path.GetFileNameWithoutExtension(_videoPath);
+        var basename = _videoPath is null ? "KoeCue" : Path.GetFileNameWithoutExtension(_videoPath);
         var dialog = new SaveFileDialog
         {
             Filter = "字幕文件|*.srt", FileName = basename + "-双语.srt",

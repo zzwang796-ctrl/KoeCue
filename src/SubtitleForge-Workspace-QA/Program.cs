@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -40,6 +41,9 @@ internal static class Program
             baseline.Show();
             baseline.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
             var titleBar = Control<Wpf.Ui.Controls.TitleBar>(baseline, "WorkspaceTitleBar");
+            Ensure(baseline.Title == "KoeCue" && titleBar.Title == "KoeCue" &&
+                Descendants(baseline).OfType<TextBlock>().Any(label => label.Text == "KoeCue"),
+                "The window title, title bar and sidebar show the KoeCue name");
             titleBar.TemplateButtonCommand.Execute(Wpf.Ui.Controls.TitleBarButtonType.Maximize);
             Ensure(baseline.WindowState == WindowState.Maximized, "The Fluent title bar maximizes the window");
             titleBar.TemplateButtonCommand.Execute(Wpf.Ui.Controls.TitleBarButtonType.Restore);
@@ -116,7 +120,7 @@ internal static class Program
             Ensure(Page(window, "EditorPage") && Control<DataGrid>(window, "SubtitleTable").Items.Count == 0,
                 "New project starts with an empty editor");
             Ensure(ProjectFiles.Load(projectA).Cues.Single() == cue, "Creating a new project preserves saved subtitles");
-            if (args.Length == 2)
+            if (args.Length >= 2)
             {
                 var previews = Path.GetFullPath(args[1]);
                 Directory.CreateDirectory(previews);
@@ -142,16 +146,18 @@ internal static class Program
                 "Two windows add their projects to the shared library without overwriting each other");
             restarted.Close();
             VerifySubtitleEditor(root, cue);
-            VerifySeries(root, cue, args.Length == 2 ? Path.GetFullPath(args[1]) : null);
-            VerifyTaskHistoryDeletion(root, cue);
+            BitmapSource? sampleCover = null;
             if (args.Length > 2)
             {
                 var thumbnail = typeof(MainWindow).Assembly.GetType("SubtitleForge.ProjectThumbnail")!
                     .GetMethod("Read", BindingFlags.Static | BindingFlags.NonPublic)!;
-                var cover = Task.Run(() => (BitmapSource?)thumbnail.Invoke(null, [Path.GetFullPath(args[2])])).GetAwaiter().GetResult();
-                Ensure(cover is { PixelWidth: > 0, PixelHeight: > 0, IsFrozen: true },
+                sampleCover = Task.Run(() => (BitmapSource?)thumbnail.Invoke(null, [Path.GetFullPath(args[2])])).GetAwaiter().GetResult();
+                Ensure(sampleCover is { PixelWidth: > 0, PixelHeight: > 0, IsFrozen: true },
                     "A real local video yields a thumbnail that can be shown on the UI thread");
             }
+            VerifySeries(root, cue, args.Length >= 2 ? Path.GetFullPath(args[1]) : null, sampleCover);
+            VerifyProjectActions(root, cue);
+            VerifyTaskHistoryDeletion(root, cue);
             return 0;
         }
         catch (Exception error)
@@ -183,10 +189,30 @@ internal static class Program
         Ensure(Page(window, "SettingsPage") && mode.IsVisible && mode.SelectedIndex == 0,
             "New workspaces start in General translation mode in Settings");
         mode.SelectedIndex = 1;
+        var recognizer = Control<ComboBox>(window, "SettingsSpeechRecognizer");
+        Ensure(recognizer.IsVisible && recognizer.SelectedValue is "whisper" && recognizer.Items.Count == 2,
+            "Existing workspaces can choose Qwen and default to Whisper");
+        recognizer.SelectedValue = "qwen";
+        Ensure(Control<TextBlock>(window, "SettingsSpeechModel").Text.Contains("Qwen3-ASR-1.7B"),
+            "Choosing Qwen updates the local model status");
+        var device = Control<ComboBox>(window, "SettingsSpeechDevice");
+        Ensure(device.IsVisible && device.SelectedValue is "auto" && device.Items.Count == 3,
+            "Existing workspaces default to automatic speech recognition device selection");
+        device.SelectedValue = "cpu";
+        var translationDevice = Control<ComboBox>(window, "SettingsTranslationDevice");
+        Ensure(translationDevice.IsVisible && translationDevice.SelectedValue is "auto" && translationDevice.Items.Count == 3,
+            "Existing workspaces default to automatic translation device selection");
+        translationDevice.SelectedValue = "cuda";
         window.Close();
         window = CreateWindow(workspace);
         Ensure(Control<ComboBox>(window, "SettingsTranslationMode").SelectedIndex == 1,
             "The ASMR setting survives reopening the workspace");
+        Ensure(Control<ComboBox>(window, "SettingsSpeechDevice").SelectedValue is "cpu",
+            "The speech recognition device survives reopening the workspace");
+        Ensure(Control<ComboBox>(window, "SettingsSpeechRecognizer").SelectedValue is "qwen",
+            "The speech recognition model survives reopening the workspace");
+        Ensure(Control<ComboBox>(window, "SettingsTranslationDevice").SelectedValue is "cuda",
+            "Translation and speech recognition devices persist independently");
         OpenProject(window, project);
         window.Show();
         window.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
@@ -194,6 +220,20 @@ internal static class Program
 
         var table = Control<DataGrid>(window, "SubtitleTable");
         var rows = table.Items.Cast<SubtitleRow>().ToArray();
+        var translate = Control<Button>(window, "TranslateAction");
+        var translateLabel = Control<TextBlock>(window, "TranslateActionLabel");
+        Ensure(translate.IsEnabled && translateLabel.Text == "全部重译",
+            "Projects with completed translations still offer a bulk retranslation");
+        var beforeRetranslation = rows.Select(row => row.Snapshot()).ToArray();
+        InspectDialog(window, () => Click(window, "TranslateAction"), dialog =>
+        {
+            Ensure(dialog.Title == "全部重译" &&
+                Descendants(dialog).OfType<Button>().Any(button => Equals(button.Content, "全部重译")) &&
+                Descendants(dialog).OfType<Button>().Single(button => button.IsDefault).Content is "取消",
+                "Bulk retranslation requires confirmation and defaults to cancel");
+        });
+        Ensure(rows.Select(row => row.Snapshot()).SequenceEqual(beforeRetranslation),
+            "Closing the retranslation confirmation preserves all existing subtitles");
         var first = (DataGridRow)table.ItemContainerGenerator.ContainerFromIndex(0);
         var second = (DataGridRow)table.ItemContainerGenerator.ContainerFromIndex(1);
         var third = (DataGridRow)table.ItemContainerGenerator.ContainerFromIndex(2);
@@ -248,7 +288,7 @@ internal static class Program
         var message = typeof(MainWindow).GetMethod("ShowAppMessage", PrivateInstance)!;
         MessageBoxResult answer = MessageBoxResult.None;
         InspectDialog(window, () => answer = (MessageBoxResult)message.Invoke(window,
-            ["删除这个系列？", "删除系列", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No, null])!,
+            ["删除这个系列？", "删除系列", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No, null, null])!,
             dialog =>
             {
                 Ensure(Descendants(dialog).OfType<Button>().Single(button => button.IsDefault).Content is "否",
@@ -257,7 +297,7 @@ internal static class Program
             });
         Ensure(answer == MessageBoxResult.No, "Closing a delete confirmation returns the negative choice");
         InspectDialog(window, () => answer = (MessageBoxResult)message.Invoke(window,
-            ["导入字幕？", "导入 SRT", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.None, null])!,
+            ["导入字幕？", "导入 SRT", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.None, null, null])!,
             dialog => Descendants(dialog).OfType<Button>().Single(button => button.IsDefault)
                 .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
         Ensure(answer == MessageBoxResult.OK, "Choosing the default import action confirms the message");
@@ -267,7 +307,7 @@ internal static class Program
             .Single(button => button.Name == "RevisionNumberButton").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
     }
 
-    private static void VerifySeries(string root, SubtitleData cue, string? previews)
+    private static void VerifySeries(string root, SubtitleData cue, string? previews, BitmapSource? sampleCover)
     {
         var folder = Path.Combine(root, "series");
         Directory.CreateDirectory(folder);
@@ -281,7 +321,7 @@ internal static class Program
         var originalFiles = new[] { episode2, episode10, bonus, single }.ToDictionary(path => path, File.ReadAllText);
         File.WriteAllText(workspace, JsonSerializer.Serialize(new
         {
-            ProjectFolder = folder, RecentProjects = new[] { episode10 },
+            ProjectFolder = folder, RecentProjects = new[] { episode10 }, FavoriteProjects = new[] { episode2 },
             Series = new[]
             {
                 new
@@ -317,7 +357,117 @@ internal static class Program
         typeof(MainWindow).GetMethod("OpenLibrarySeries", PrivateInstance)!.Invoke(window, [button, new RoutedEventArgs()]);
         Ensure(projects.Items.Cast<object>().Select(ReadPath).SequenceEqual(new[] { episode2, episode10, bonus }),
             "The series lists episodes numerically, followed by unnumbered projects");
+        var overviewHeader = Control<DockPanel>(window, "LibraryOverviewHeader");
+        var count = Control<TextBlock>(window, "LibraryCount");
+        search.ApplyTemplate();
+        var searchHint = (TextBlock)search.Template.FindName("SearchHint", search);
+        Ensure(overviewHeader.Visibility == Visibility.Collapsed && count.Visibility == Visibility.Collapsed &&
+            Control<TextBlock>(window, "LibrarySeriesSummary").Text == "已收录 3 个项目",
+            "Series details show the series title and total without the library header or a duplicate count");
+        Ensure(searchHint.Text == "搜索本系列",
+            $"The search hint describes the current series (hint: {searchHint.Text}, accessible name: {System.Windows.Automation.AutomationProperties.GetName(search)})");
+        var backdrop = Control<Grid>(window, "LibrarySeriesBackdrop");
+        var backdropImage = Control<Image>(window, "LibrarySeriesBackdropImage");
+        var titleBar = Control<Wpf.Ui.Controls.TitleBar>(window, "WorkspaceTitleBar");
+        var breadcrumb = Control<Border>(window, "WorkspaceBreadcrumb");
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+        Ensure(titleBar.Background is SolidColorBrush { Color.A: 0 } &&
+            breadcrumb.Background is SolidColorBrush { Color.A: 0 } && breadcrumb.BorderThickness == new Thickness(0),
+            $"Series window chrome and breadcrumb are transparent without a divider (cover: {backdrop.Visibility}, title bar: {titleBar.Background}, breadcrumb: {breadcrumb.Background}, divider: {breadcrumb.BorderThickness})");
+        Ensure(backdrop.Visibility == Visibility.Visible && ReferenceEquals(backdrop.DataContext, coverProject) &&
+            backdropImage.Source is null, "The series background starts with the first episode and a fallback before its cover is ready");
+        var cover = sampleCover ?? BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null,
+            new byte[] { 93, 101, 190, 255, 98, 167, 244, 255, 193, 110, 126, 255, 143, 73, 108, 255 }, 8);
+        coverProject!.GetType().GetProperty("Cover")!.SetValue(coverProject, cover);
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+        Ensure(ReferenceEquals(backdropImage.Source, cover), "The backdrop displays the cover when it finishes loading");
+        if (previews is not null)
+        {
+            RenderPreview(window, Path.Combine(previews, "SeriesCover.png"), 1140, 680);
+            var favorite = Descendants(projects).OfType<Border>().SingleOrDefault(border =>
+                border.Name == "ProjectFavoriteMark" && border.Visibility == Visibility.Visible);
+            Ensure(favorite is not null && ReadPath(favorite.DataContext) == episode2,
+                "The series shows a favorite star only for the saved favorite episode");
+            var episodeBadge = Descendants(projects).OfType<Border>().Single(border =>
+                border.Name == "ProjectEpisodeBadge" && ReadPath(border.DataContext) == episode2);
+            Ensure(episodeBadge.Visibility == Visibility.Visible &&
+                favorite!.TranslatePoint(new Point(favorite.ActualWidth, 0), projects).X <
+                episodeBadge.TranslatePoint(new Point(), projects).X,
+                "The episode badge sits to the right of the favorite star without overlap");
+            Ensure(backdrop.TranslatePoint(new Point(), (UIElement)window.Content).Y == 0,
+                "The series cover reaches the top of the window");
+            var title = Control<TextBlock>(window, "LibrarySeriesTitle");
+            var addProjects = Control<Button>(window, "AddLibrarySeriesProjectsButton");
+            var filter = Control<ComboBox>(window, "LibraryFilter");
+            var searchBorder = (Border)search.Template.FindName("SearchBorder", search);
+            var back = Control<Button>(window, "BackFromLibrarySeriesButton");
+            var backSample = BackdropSample(back.Background);
+            var actionSample = BackdropSample(addProjects.Background);
+            Ensure(ReferenceEquals(backSample.Visual, backdrop) && ReferenceEquals(actionSample.Visual, backdrop) &&
+                backSample.Viewbox.X < actionSample.Viewbox.X &&
+                ReferenceEquals(BackdropSample(searchBorder.Background).Visual, backdrop) &&
+                ReferenceEquals(BackdropSample(filter.Background).Visual, backdrop),
+                "Series controls sample different regions of the same cover backdrop");
+            var cardBorder = Descendants(projects).OfType<Button>()
+                .Select(card => card.Template?.FindName("CardBorder", card)).OfType<Border>().First();
+            Ensure(new[] { addProjects.BorderBrush, filter.BorderBrush, searchBorder.BorderBrush, cardBorder.BorderBrush }
+                .All(brush => brush is SolidColorBrush { Color.A: 0 }) &&
+                cardBorder.Padding == new Thickness(0) && cardBorder.BorderThickness == new Thickness(0),
+                "Series actions, inputs and cards have no visible outline at rest");
+            Ensure(backdrop.Background is LinearGradientBrush fallback &&
+                fallback.GradientStops.All(stop => stop.Color.R >= 210 && stop.Color.G >= 210 && stop.Color.B >= 210) &&
+                cardBorder.Background is SolidColorBrush { Color.R: >= 230 } &&
+                title.Foreground is SolidColorBrush { Color.R: < 80 },
+                "The series uses a light backdrop and frosted cards with dark headings");
+            var content = (UIElement)window.Content;
+            var priorSample = actionSample.Viewbox;
+            content.Measure(new Size(1280, 680));
+            content.Arrange(new Rect(0, 0, 1280, 680));
+            content.UpdateLayout();
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+            Ensure(actionSample.Viewbox.X > priorSample.X, "Resizing the series page realigns the glass region");
+            content.Measure(new Size(1140, 390));
+            content.Arrange(new Rect(0, 0, 1140, 390));
+            content.UpdateLayout();
+            var scroller = Control<ScrollViewer>(window, "LibraryPage");
+            var searchSample = BackdropSample(searchBorder.Background);
+            var beforeScroll = searchSample.Viewbox.Y;
+            scroller.ScrollToVerticalOffset(32);
+            content.UpdateLayout();
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+            Ensure(scroller.VerticalOffset > 0 && searchSample.Viewbox.Y < beforeScroll,
+                "Scrolling realigns the glass sampling region with the visible cover");
+            scroller.ScrollToTop();
+            content.Measure(new Size(1140, 680));
+            content.Arrange(new Rect(0, 0, 1140, 680));
+            var shortTitle = title.Text;
+            title.Text = string.Concat(Enumerable.Repeat(shortTitle, 20));
+            content.UpdateLayout();
+            Ensure(title.TranslatePoint(new Point(title.ActualWidth, 0), content).X <=
+                   addProjects.TranslatePoint(new Point(), content).X && Equals(title.ToolTip, title.Text),
+                "Long series titles leave room for actions and expose the full name");
+            title.Text = shortTitle;
+        }
+        search.Text = "第 10 集";
+        Ensure(count.Visibility == Visibility.Visible && count.Text == "找到 1 个项目",
+            "Series searches show the matching project count");
+        Control<ComboBox>(window, "LibraryFilter").SelectedIndex = 1;
+        Ensure(count.Text == "找到 0 个项目", "Series status filters update the matching count");
+        Ensure(ReferenceEquals(backdropImage.Source, cover), "Search and status filters keep the series cover fixed");
         Click(window, "BackFromLibrarySeriesButton");
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+        Ensure(overviewHeader.Visibility == Visibility.Visible && count.Visibility == Visibility.Visible &&
+            searchHint.Text == "搜索系列或项目", "Returning restores library actions and the library search hint");
+        Ensure(backdrop.Visibility == Visibility.Collapsed, "Returning to the library closes the series background");
+        Ensure(ReferenceEquals(titleBar.Background, window.FindResource("Deck")) &&
+            ReferenceEquals(breadcrumb.Background, window.FindResource("Deck")),
+            "Returning restores the standard title bar and breadcrumb");
+        typeof(MainWindow).GetMethod("OpenLibrarySeries", PrivateInstance)!.Invoke(window, [button, new RoutedEventArgs()]);
+        Click(window, "TasksNav");
+        window.Dispatcher.Invoke(() => { }, DispatcherPriority.DataBind);
+        Ensure(backdrop.Visibility == Visibility.Collapsed && ReferenceEquals(titleBar.Background, window.FindResource("Deck")),
+            "Leaving the library directly restores the normal title bar");
+        Click(window, "LibraryNav");
         Click(window, "ResumeProjectButton");
         Ensure(ReadPath(Control<Border>(window, "ResumeProject").DataContext) == episode10 && Page(window, "EditorPage") &&
             Control<Slider>(window, "Playhead").Value == 1.5, "Continue editing still opens the exact recent episode");
@@ -338,9 +488,25 @@ internal static class Program
         var secondSeries = FindGroup("外拍系列");
         var secondSeriesId = (Guid)secondSeries.GetType().GetProperty("Id")!.GetValue(secondSeries)!;
         typeof(MainWindow).GetMethod("OpenLibrarySeries", PrivateInstance)!.Invoke(window, [new Button { DataContext = secondSeries }, new RoutedEventArgs()]);
+        window.UpdateLayout();
+        var dragPoint = titleBar.PointToScreen(new Point(titleBar.ActualWidth / 2, titleBar.ActualHeight / 2));
+        var packedPoint = (ushort)(int)dragPoint.X | (ushort)(int)dragPoint.Y << 16;
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        Ensure(SendMessage(hwnd, 0x84, 0, packedPoint) == 2, "Windows detects the transparent title bar as draggable caption");
+        titleBar.TemplateButtonCommand.Execute(Wpf.Ui.Controls.TitleBarButtonType.Minimize);
+        Ensure(window.WindowState == WindowState.Minimized, "The transparent title bar still minimizes the window");
+        titleBar.TemplateButtonCommand.Execute(Wpf.Ui.Controls.TitleBarButtonType.Restore);
+        titleBar.TemplateButtonCommand.Execute(Wpf.Ui.Controls.TitleBarButtonType.Maximize);
+        Ensure(window.WindowState == WindowState.Maximized, "The transparent title bar still maximizes the window");
+        titleBar.TemplateButtonCommand.Execute(Wpf.Ui.Controls.TitleBarButtonType.Restore);
+        System.Windows.Input.Keyboard.Focus(search);
+        Ensure(search.IsKeyboardFocused && ((Border)search.Template.FindName("SearchBorder", search)).BorderBrush
+            is SolidColorBrush { Color: var focusColor } && focusColor == Color.FromRgb(117, 106, 96),
+            "The series search shows a clear keyboard focus ring");
         RunSeriesDialog(() => Click(window, "AddLibrarySeriesProjectsButton"), dialog => ChooseEpisode(dialog, episode10, "1"));
         Ensure(projects.Items.Cast<object>().Select(ReadPath).SequenceEqual(new[] { episode10, bonus, single }),
             "Adding an earlier episode places it first in the series");
+        Ensure(ReadPath(backdrop.DataContext) == episode10, "Changing the first episode updates the series backdrop source");
         var singleCard = projects.Items.Cast<object>().Single(card => ReadPath(card) == single);
         RunSeriesDialog(() => InvokeForProject("EditLibraryEpisode", singleCard), dialog => ChooseEpisode(dialog, single, "1"));
         Ensure(projects.Items.Cast<object>().Select(ReadPath).SequenceEqual(new[] { single, episode10, bonus }),
@@ -388,6 +554,11 @@ internal static class Program
         window.Close();
 
         static string? ReadPath(object card) => (string?)card.GetType().GetProperty("Path")?.GetValue(card);
+
+        static VisualBrush BackdropSample(Brush brush) =>
+            brush is DrawingBrush { Drawing: DrawingGroup group } &&
+                group.Children.FirstOrDefault() is GeometryDrawing { Brush: VisualBrush sample }
+                ? sample : throw new InvalidOperationException("Expected a local visual sample inside the glass brush");
 
         object FindGroup(string name) => groups.Items.Cast<object>().Single(card =>
             Equals(card.GetType().GetProperty("Name")!.GetValue(card), name));
@@ -466,6 +637,120 @@ internal static class Program
             bar.Title == dialog.Title && Equals(bar.Background, dialog.Background) &&
             Equals(bar.Foreground, dialog.Foreground) && bar.ShowClose,
             "Application dialogs use a chrome bar that matches their content and provides a close button");
+    }
+
+    private static void VerifyProjectActions(string root, SubtitleData cue)
+    {
+        var folder = Path.Combine(root, "project-actions");
+        Directory.CreateDirectory(folder);
+        var workspace = Path.Combine(folder, "workspace.json");
+        var project = Path.Combine(folder, "待删除.subtitleforge.json");
+        var other = Path.Combine(folder, "保留.subtitleforge.json");
+        var export = Path.Combine(folder, "待删除.srt");
+        ProjectFiles.Save(project, new(1, null, 10000, 0, "Bilingual", [cue]));
+        ProjectFiles.Save(project, ProjectFiles.Load(project));
+        ProjectFiles.Save(other, ProjectFiles.Load(project));
+        File.WriteAllText(export, SubtitleFile.Write([cue], true));
+        File.WriteAllText(workspace, JsonSerializer.Serialize(new
+        {
+            ProjectFolder = folder,
+            Series = new[] { new { Id = Guid.NewGuid(), Name = "测试系列", Episodes = new[] { new { ProjectPath = project } } } }
+        }));
+
+        var window = CreateWindow(workspace);
+        OpenProject(window, project);
+        Click(window, "LibraryNav");
+        var view = Control<ComboBox>(window, "LibraryView");
+        view.SelectedIndex = 1;
+        window.Show();
+        window.UpdateLayout();
+        var cards = Control<ItemsControl>(window, "LibraryCards");
+        var projectButton = Descendants(cards).OfType<Button>().Single(button => AutomationName(button) == "待删除");
+        var dots = Descendants(cards).OfType<Button>().Single(button =>
+            Equals(button.Content, "⋯") && ReferenceEquals(button.DataContext, projectButton.DataContext));
+        Ensure(projectButton.ContextMenu is not null && Control<Border>(window, "ResumeProject").ContextMenu is not null,
+            "Project cards and the resume card offer right-click actions");
+
+        dots.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        ClickMenu(dots.ContextMenu, "收藏作品");
+        window.UpdateLayout();
+        var stars = Descendants(cards).OfType<Border>().Where(border => border.Name == "ProjectFavoriteMark").ToArray();
+        Ensure(stars.Length == 2 && stars.Single(star => star.Visibility == Visibility.Visible) is
+            { Child: Wpf.Ui.Controls.SymbolIcon { Symbol: Wpf.Ui.Controls.SymbolRegular.Star24, Filled: true,
+                Foreground: SolidColorBrush { Color.R: 255, Color.G: 206, Color.B: 81 } } } visibleStar &&
+            ReferenceEquals(visibleStar.DataContext, cards.Items.Cast<object>().Single(card =>
+                (string?)card.GetType().GetProperty("Path")?.GetValue(card) == project)),
+            "Adding a favorite shows a yellow filled star only on its project card");
+        view.SelectedItem = view.Items.Cast<ComboBoxItem>().Single(item => Equals(item.Content, "收藏项目"));
+        Ensure(cards.Items.Count == 1, "Favorites show only the selected project");
+        window.Close();
+
+        window = CreateWindow(workspace);
+        OpenProject(window, project);
+        Click(window, "LibraryNav");
+        window.Show();
+        window.UpdateLayout();
+        view = Control<ComboBox>(window, "LibraryView");
+        view.SelectedIndex = 2;
+        cards = Control<ItemsControl>(window, "LibraryCards");
+        Ensure(cards.Items.Count == 1, "Favorites survive reopening");
+        window.UpdateLayout();
+        projectButton = Descendants(cards).OfType<Button>().Single(button => AutomationName(button) == "待删除");
+        var menu = projectButton.ContextMenu;
+        void OpenCardMenu()
+        {
+            menu.PlacementTarget = projectButton;
+            menu.IsOpen = true;
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+        }
+        OpenCardMenu();
+        Ensure(menu.Items.OfType<MenuItem>().Any(item => Equals(item.Header, "取消收藏")),
+            "The project menu reflects its saved favorite state");
+        InspectDialog(window, () => ClickMenu(menu, "删除作品"), dialog =>
+        {
+            Ensure(dialog.Title == "删除作品" && Descendants(dialog).OfType<TextBlock>().Any(text => text.Text.Contains("待删除")) &&
+                Descendants(dialog).OfType<Button>().Any(button => button.IsDefault && button.IsCancel),
+                "Deletion names the selected project and defaults to cancel");
+            CloseDialogChrome(dialog);
+        });
+        Ensure(File.Exists(project) && cards.Items.Count == 1, "Cancelling keeps the project and its favorite");
+        OpenCardMenu();
+        InspectDialog(window, () => ClickMenu(menu, "删除作品"), dialog =>
+            Descendants(dialog).OfType<Button>().Single(button => Equals(button.Content, "确定"))
+                .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+        Ensure(!File.Exists(project) && File.Exists(project + ".bak") && File.Exists(other) && File.Exists(export) &&
+            cards.Items.Count == 0 && Control<DataGrid>(window, "SubtitleTable").Items.Count == 0,
+            "Deletion removes only the chosen project, closes its editor document, and refreshes favorites");
+        using (var saved = JsonDocument.Parse(File.ReadAllText(workspace)))
+            Ensure(saved.RootElement.GetProperty("Series")[0].GetProperty("Episodes").GetArrayLength() == 0 &&
+                saved.RootElement.GetProperty("FavoriteProjects").GetArrayLength() == 0,
+                "Deletion clears the saved series membership and favorite");
+        view.SelectedIndex = 1;
+        window.UpdateLayout();
+        var otherDots = Descendants(cards).OfType<Button>().Single(button => Equals(button.Content, "⋯"));
+        otherDots.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        ClickMenu(otherDots.ContextMenu, "收藏作品");
+        view.SelectedIndex = 2;
+        window.UpdateLayout();
+        otherDots = Descendants(cards).OfType<Button>().Single(button => Equals(button.Content, "⋯"));
+        otherDots.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        ClickMenu(otherDots.ContextMenu, "取消收藏");
+        Ensure(cards.Items.Count == 0 && File.Exists(other), "Unfavoriting returns to the empty favorites view and keeps the project");
+        view.SelectedIndex = 1;
+        window.UpdateLayout();
+        Ensure(Descendants(cards).OfType<Border>().Single(border => border.Name == "ProjectFavoriteMark").Visibility ==
+            Visibility.Collapsed, "Removing the favorite hides the star on the project card");
+        window.Close();
+        Ensure(!File.Exists(project), "Closing the editor does not recreate a deleted project");
+
+        static string AutomationName(Button button) => System.Windows.Automation.AutomationProperties.GetName(button);
+
+        static void ClickMenu(ContextMenu menu, string header)
+        {
+            var action = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, header));
+            menu.IsOpen = false;
+            action.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        }
     }
 
     private static void VerifyTaskHistoryDeletion(string root, SubtitleData cue)
@@ -602,6 +887,9 @@ internal static class Program
         using var file = File.Create(path);
         encoder.Save(file);
     }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
 
     private static void Ensure(bool condition, string message)
     {

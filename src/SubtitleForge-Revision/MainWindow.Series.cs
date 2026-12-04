@@ -50,6 +50,19 @@ public partial class MainWindow
         }
     }
 
+    private void OpenLibraryProjectMenu(object sender, RoutedEventArgs args)
+    {
+        if (sender is ContextMenu { PlacementTarget: FrameworkElement target } menu)
+            menu.DataContext = target.DataContext;
+    }
+
+    private void CloseLibraryProjectMenu(object sender, RoutedEventArgs args)
+    {
+        var menu = (ContextMenu)sender;
+        menu.ClearValue(ContextMenu.PlacementTargetProperty);
+        menu.ClearValue(ContextMenu.PlacementProperty);
+    }
+
     private void CreateLibrarySeries(object sender, RoutedEventArgs args)
     {
         var dialog = new LibrarySeriesDialog("新建系列", "", ProjectChoices()) { Owner = this };

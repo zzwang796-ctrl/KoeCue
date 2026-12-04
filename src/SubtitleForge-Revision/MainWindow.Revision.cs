@@ -135,25 +135,29 @@ public partial class MainWindow
         _translationJob = job;
         BeginWorkspaceTask(count == 1 ? "单行重译" : "选段合译");
         string outcome = "已取消";
+        string? translationDevice = null;
+        var device = (string)SettingsTranslationDevice.SelectedValue;
         RefreshTranslateAction();
         StatusText.ToolTip = null;
         StatusText.Text = count == 1 ? $"正在重译第 {index + 1} 行…" : $"正在合译第 {index + 1}～{index + count} 行…";
         UpdateWorkspaceTask(StatusText.Text);
 
-        Task<string[]> GenerateNaturalAsync(CancellationToken token) => Task.Run(async () =>
+        async Task<string[]> GenerateAsync(bool natural, CancellationToken token)
         {
-            using var translator = new LocalSubtitleTranslator(model, LocalSubtitleTranslator.NaturalContextSize);
-            return await translator.ReviseNaturallyAsync(originals, token, asmrContext: asmrContext);
-        }, token);
+            var contextSize = natural ? LocalSubtitleTranslator.NaturalContextSize : LocalSubtitleTranslator.RevisionContextSize;
+            using var translator = await LocalSubtitleTranslator.OpenAsync(model, contextSize, device, token);
+            translationDevice = translator.DeviceStatus;
+            token.ThrowIfCancellationRequested();
+            UpdateWorkspaceTask($"{(natural ? "正在生成自然版" : StatusText.Text)} · {translationDevice}");
+            return await Task.Run(() => natural
+                ? translator.ReviseNaturallyAsync(originals, token, asmrContext: asmrContext)
+                : translator.ReviseAsync(originals, before, after, token), token);
+        }
 
 
         try
         {
-            var translations = await Task.Run(async () =>
-            {
-                using var translator = new LocalSubtitleTranslator(model);
-                return await translator.ReviseAsync(originals, before, after, job.Token);
-            }, job.Token);
+            var translations = await GenerateAsync(false, job.Token);
             job.Token.ThrowIfCancellationRequested();
             if (revision != _documentRevision || _videoLoaded is not null)
                 return;
@@ -166,8 +170,9 @@ public partial class MainWindow
             }
 
             PausePlayback();
-            UpdateWorkspaceTask("候选译文已生成，等待确认", 100);
-            var preview = new RevisionPreviewWindow(current[0].Number, targets, translations, GenerateNaturalAsync, job.Token)
+            UpdateWorkspaceTask($"候选译文已生成，等待确认 · {translationDevice}", 100);
+            var preview = new RevisionPreviewWindow(current[0].Number, targets, translations,
+                token => GenerateAsync(true, token), job.Token)
             {
                 Owner = this
             };
@@ -212,7 +217,7 @@ public partial class MainWindow
         {
             _translationJob = null;
             RefreshTranslateAction();
-            FinishWorkspaceTask(outcome);
+            FinishWorkspaceTask(translationDevice is null ? outcome : $"{outcome} · 字幕翻译 {translationDevice}");
         }
     }
 

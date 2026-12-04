@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using System.Windows.Threading;
 using SubtitleForge;
 
@@ -26,6 +27,13 @@ internal static class Program
         var changedRow = SubtitleRow.FromData(imported[0]);
         changedRow.Original = "変更した文";
         Ensure(!SubtitleTranslation.TryApply(changedRow, imported[0], "待写入的机器译文"), "Prompt result cannot overwrite changed source");
+        var replacedRow = SubtitleRow.FromData(imported[2]);
+        Ensure(!SubtitleTranslation.TryApply(replacedRow, imported[2], " ", replaceExisting: true) &&
+            replacedRow.Translation == imported[2].Translation, "An empty retranslation result leaves the old translation intact");
+        Ensure(SubtitleTranslation.TryApply(replacedRow, imported[2], "新的译文", replaceExisting: true),
+            "Bulk retranslation replaces only a translation that still matches the task snapshot");
+        Ensure(!SubtitleTranslation.TryApply(replacedRow, imported[2], "延迟结果", replaceExisting: true) &&
+            replacedRow.Translation == "新的译文", "A later retranslation result cannot overwrite edits made during translation");
 
         var parseNumbered = typeof(LocalSubtitleTranslator).GetMethod("ParseNumbered",
             BindingFlags.Static | BindingFlags.NonPublic)!;
@@ -56,8 +64,8 @@ internal static class Program
         var boundaryCues = boundary.Select((text, index) =>
             new SubtitleData(Guid.NewGuid(), index * 2000, (index + 1) * 2000, text, "")).ToArray();
         var batchMethod = typeof(MainWindow).GetMethod("GetNaturalSubtitleBatches", BindingFlags.Static | BindingFlags.NonPublic)!;
-        var asmrBatches = (IEnumerable<SubtitleData[]>)batchMethod.Invoke(null, [boundaryCues, true])!;
-        var generalBatches = (IEnumerable<SubtitleData[]>)batchMethod.Invoke(null, [boundaryCues, false])!;
+        var asmrBatches = (IEnumerable<SubtitleData[]>)batchMethod.Invoke(null, [boundaryCues, true, false])!;
+        var generalBatches = (IEnumerable<SubtitleData[]>)batchMethod.Invoke(null, [boundaryCues, false, false])!;
         Ensure(asmrBatches.First().Length == 5 && generalBatches.First().Length == 4,
             "ASMR keeps a trailing topic marker with the continuation in the same batch");
 
@@ -73,6 +81,7 @@ internal static class Program
         var status = (TextBlock)window.FindName("StatusText");
         var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool retranslated = false;
         void Finish(int code)
         {
             wait.Stop();
@@ -83,6 +92,24 @@ internal static class Program
         {
             try { action(); }
             catch (Exception ex) { Console.Error.WriteLine(ex); Finish(1); }
+        }
+        void ChooseTranslation(string caption)
+        {
+            Exception? failure = null;
+            var pending = window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                var dialog = window.OwnedWindows.Cast<Window>().Single(item => item.IsVisible);
+                try
+                {
+                    dialog.UpdateLayout();
+                    Descendants(dialog).OfType<Button>().Single(option => Equals(option.Content, caption))
+                        .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                }
+                catch (Exception error) { failure = error; }
+                finally { if (dialog.IsVisible) dialog.Close(); }
+            }));
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Ensure(!pending.Abort() && failure is null, $"The translation dialog offers and accepts {caption}");
         }
         wait.Tick += (_, _) => Guard(() =>
         {
@@ -109,6 +136,17 @@ internal static class Program
                 return;
             }
 
+            if (retranslated)
+            {
+                Ensure(status.Text.Contains("已重译 5 条") && rows.All(row => !string.IsNullOrWhiteSpace(row.Translation)) &&
+                    rows[2].Translation != imported[2].Translation && rows[2].Translation.Contains("明天"),
+                    "Bulk retranslation regenerated all five subtitles, including an existing manual translation");
+                Ensure(rows.Select(row => row.Snapshot() with { Translation = "" })
+                    .SequenceEqual(imported.Select(row => row with { Translation = "" })),
+                    "Bulk retranslation preserves source text and timecodes");
+                Finish(0);
+                return;
+            }
 
             Ensure(rows[0].Translation.Contains("到") && (rows[0].Translation.Contains("站") || rows[0].Translation.Contains("车站")),
                 "Real model translated the first Japanese cue");
@@ -121,10 +159,14 @@ internal static class Program
             Ensure(rows.Zip(imported).All(pair => pair.First.Id == pair.Second.Id &&
                 pair.First.Original == pair.Second.Original && pair.First.StartMs == pair.Second.StartMs &&
                 pair.First.EndMs == pair.Second.EndMs), "Default translation preserves source and timecodes");
-            Ensure(!button.IsEnabled, "The completed job leaves no untranslated rows");
+            Ensure(button.IsEnabled && label.Text == "全部重译", "A completed project offers bulk retranslation");
             typeof(MainWindow).GetMethod("WriteSrtFile", BindingFlags.Static | BindingFlags.NonPublic)!
                 .Invoke(null, [Path.Combine(output, "离线实际翻译.srt"), rows.Select(row => row.Snapshot()).ToArray()]);
-            Finish(0);
+            wait.Stop();
+            ChooseTranslation("全部重译");
+            retranslated = true;
+            Ensure(label.Text == "停止翻译", "Confirming bulk retranslation starts a cancellable job");
+            wait.Start();
         });
         window.Loaded += (_, _) => window.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => Guard(() =>
         {
@@ -135,11 +177,25 @@ internal static class Program
             window.GetType().GetMethod("ApplyImportedSubtitles", flags)!.Invoke(window, [imported]);
             window.GetType().GetField("_translationModel", flags)!.SetValue(window, model);
             Ensure(button.IsEnabled, "Imported SRT enables the visible Translate button");
-            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            if (asmr)
+                button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            else
+                ChooseTranslation("补译缺译");
             Ensure(label.Text == "停止翻译", "Click starts a background job and offers cancellation");
             wait.Start();
         }));
         return app.Run(window);
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        for (int index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            var child = VisualTreeHelper.GetChild(root, index);
+            yield return child;
+            foreach (var descendant in Descendants(child))
+                yield return descendant;
+        }
     }
 
     private static void Ensure(bool condition, string name)

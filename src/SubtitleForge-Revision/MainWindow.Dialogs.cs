@@ -26,7 +26,8 @@ public partial class MainWindow
     };
 
     private MessageBoxResult ShowAppMessage(string message, string title, MessageBoxButton buttons, MessageBoxImage image,
-        MessageBoxResult defaultResult = MessageBoxResult.None, CheckBox? option = null)
+        MessageBoxResult defaultResult = MessageBoxResult.None, CheckBox? option = null,
+        Func<MessageBoxResult, string?>? buttonLabel = null)
     {
         MessageBoxResult[] choices = buttons switch
         {
@@ -81,13 +82,13 @@ public partial class MainWindow
         {
             var button = new Button
             {
-                Content = choice switch
+                Content = buttonLabel?.Invoke(choice) ?? (choice switch
                 {
                     MessageBoxResult.Yes => "是",
                     MessageBoxResult.No => "否",
                     MessageBoxResult.Cancel => "取消",
                     _ => "确定"
-                },
+                }),
                 IsDefault = choice == defaultResult,
                 IsCancel = choice == dismissal,
                 Style = (Style)FindResource("WorkspaceButton"),

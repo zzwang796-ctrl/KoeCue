@@ -17,13 +17,18 @@ public partial class MainWindow
     {
         var running = _translationJob is not null;
         var canRecognize = CanRecognizeSpeech;
+        var hasSource = _editor.Rows.Any(row => !string.IsNullOrWhiteSpace(row.Original));
+        var hasMissing = _editor.Rows.Any(SubtitleTranslation.NeedsTranslation);
         SettingsTranslationMode.IsEnabled = !running;
-        TranslateAction.IsEnabled = running || (_videoLoaded is null &&
-            (canRecognize || _editor.Rows.Any(SubtitleTranslation.NeedsTranslation)));
+        SettingsSpeechRecognizer.IsEnabled = !running;
+        SettingsSpeechDevice.IsEnabled = !running;
+        SettingsTranslationDevice.IsEnabled = !running;
+        TranslateAction.IsEnabled = running || (_videoLoaded is null && (canRecognize || hasSource));
         TranslateActionLabel.Text = running ? (_recognizingSpeech ? "停止识别" : "停止翻译") :
-            canRecognize ? "识别并翻译" : "翻译字幕";
+            canRecognize ? "识别并翻译" : hasSource && !hasMissing ? "全部重译" : "翻译字幕";
         TranslateAction.ToolTip = running ? "停止本次任务，保留已生成的字幕和译文" :
-            canRecognize ? "从视频音轨识别日语，并生成自然简体中文字幕" : "为缺译的日语字幕生成自然版译文";
+            canRecognize ? "从视频音轨识别日语，并生成自然简体中文字幕" :
+            hasSource && !hasMissing ? "为所有有原文的字幕重新生成译文" : "为缺译的字幕生成自然版译文";
         EmptyRecognizeAction.Visibility = canRecognize ? Visibility.Visible : Visibility.Collapsed;
         EmptyRecognizeAction.Content = TranslateActionLabel.Text;
         EmptySubtitleHint.Text = canRecognize ? "可从视频识别日语音频，也可以导入已有 SRT。" :
@@ -46,13 +51,40 @@ public partial class MainWindow
         CommitEditor();
         var subtitles = _editor.Snapshot();
         var video = CanRecognizeSpeech ? _videoPath : null;
-        if (video is null && !subtitles.Any(SubtitleTranslation.NeedsTranslation))
-            return;
+        bool replaceExisting = false;
+        if (video is null)
+        {
+            int total = subtitles.Count(row => !string.IsNullOrWhiteSpace(row.Original));
+            if (total == 0)
+                return;
+            int missing = subtitles.Count(SubtitleTranslation.NeedsTranslation);
+            if (missing == 0)
+            {
+                if (ShowAppMessage($"重新翻译全部 {total} 条字幕？成功生成的译文会替换原译文。未完成或失败的行保留当前译文。",
+                    "全部重译", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel,
+                    buttonLabel: choice => choice == MessageBoxResult.OK ? "全部重译" : null) != MessageBoxResult.OK)
+                    return;
+                replaceExisting = true;
+            }
+            else if (missing < total)
+            {
+                var choice = ShowAppMessage($"目前有 {missing} 条缺译。可只补译缺译，也可重新翻译全部 {total} 条。选择全部重译时，成功生成的新译文会替换旧译文。",
+                    "翻译字幕", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, buttonLabel: result => result switch
+                    {
+                        MessageBoxResult.Yes => "补译缺译",
+                        MessageBoxResult.No => "全部重译",
+                        _ => null
+                    });
+                if (choice == MessageBoxResult.Cancel)
+                    return;
+                replaceExisting = choice == MessageBoxResult.No;
+            }
+        }
 
         var model = FindTranslationModel();
         if (model is null)
             return;
-        await TranslateRowsAsync(subtitles, model, video);
+        await TranslateRowsAsync(subtitles, model, video, replaceExisting);
     }
 
     private string? FindTranslationModel()
@@ -73,7 +105,7 @@ public partial class MainWindow
         return dialog.ShowDialog(this) == true ? _translationModel = dialog.FileName : null;
     }
 
-    private async Task TranslateRowsAsync(SubtitleData[] subtitles, string model, string? video)
+    private async Task TranslateRowsAsync(SubtitleData[] subtitles, string model, string? video, bool replaceExisting)
     {
         using var job = new CancellationTokenSource();
         _translationJob = job;
@@ -83,8 +115,10 @@ public partial class MainWindow
         string? failure = null;
         var token = job.Token;
         _recognizingSpeech = video is not null;
-        BeginWorkspaceTask(_recognizingSpeech ? "识别并翻译" : "翻译字幕");
+        BeginWorkspaceTask(_recognizingSpeech ? "识别并翻译" : replaceExisting ? "全部重译" : "翻译字幕");
         string outcome = "已取消";
+        string? speechDevice = null;
+        string? translationDevice = null;
         RefreshTranslateAction();
         StatusText.ToolTip = null;
         try
@@ -98,10 +132,15 @@ public partial class MainWindow
                 {
                     if (revision == _documentRevision && !token.IsCancellationRequested)
                     {
-                        StatusText.Text = $"正在识别日语音频 · 已处理到 {position:mm\\:ss}";
+                        StatusText.Text = $"正在识别日语音频 · {speechDevice} · 已处理到 {position:mm\\:ss}";
                         UpdateWorkspaceTask(StatusText.Text, duration > 0 ? position.TotalMilliseconds / duration * 100 : null);
                     }
-                }, token);
+                }, token, device: (string)SettingsSpeechDevice.SelectedValue, reportDevice: device =>
+                {
+                    speechDevice = device;
+                    StatusText.Text = $"正在识别日语音频 · {device}";
+                    UpdateWorkspaceTask(StatusText.Text);
+                }, recognizer: (string)SettingsSpeechRecognizer.SelectedValue);
                 token.ThrowIfCancellationRequested();
                 if (revision != _documentRevision)
                     return;
@@ -121,12 +160,14 @@ public partial class MainWindow
                 _recognizingSpeech = false;
                 RefreshTranslateAction();
             }
-            var batches = GetNaturalSubtitleBatches(subtitles, asmr).ToArray();
+            var batches = GetNaturalSubtitleBatches(subtitles, asmr, replaceExisting).ToArray();
             int total = batches.Sum(batch => batch.Length);
             StatusText.Text = "正在加载本地翻译模型…";
             UpdateWorkspaceTask(StatusText.Text);
-            using var translator = await Task.Run(
-                () => new LocalSubtitleTranslator(model, LocalSubtitleTranslator.NaturalContextSize), token);
+            using var translator = await LocalSubtitleTranslator.OpenAsync(model, LocalSubtitleTranslator.NaturalContextSize,
+                (string)SettingsTranslationDevice.SelectedValue, token);
+            translationDevice = translator.DeviceStatus;
+            token.ThrowIfCancellationRequested();
 
             async Task RetrySmallerBatchesAsync(SubtitleData[] batch)
             {
@@ -153,14 +194,14 @@ public partial class MainWindow
                     await RetrySmallerBatchesAsync(batch);
                     return;
                 }
-                if (!current.Any(SubtitleTranslation.NeedsTranslation))
+                if (!replaceExisting && !current.Any(SubtitleTranslation.NeedsTranslation))
                 {
                     skipped += batch.Length;
                     return;
                 }
 
                 int processed = applied + failed + skipped;
-                StatusText.Text = $"正在生成自然字幕 · 第 {processed + 1}～{processed + batch.Length} / {total} 条";
+                StatusText.Text = $"正在生成自然字幕 · {translationDevice} · 第 {processed + 1}～{processed + batch.Length} / {total} 条";
                 UpdateWorkspaceTask(StatusText.Text, processed * 100.0 / total);
                 var context = asmr ? AsmrContext.Around(_editor.Rows, current[0].Number - 1, batch.Length) : null;
                 string[] translations;
@@ -200,7 +241,7 @@ public partial class MainWindow
                 int previousApplied = applied;
                 for (int index = 0; index < batch.Length; index++)
                 {
-                    if (SubtitleTranslation.TryApply(current[index], batch[index], translations[index]))
+                    if (SubtitleTranslation.TryApply(current[index], batch[index], translations[index], replaceExisting))
                         applied++;
                     else
                         skipped++;
@@ -218,7 +259,8 @@ public partial class MainWindow
             }
 
 
-            StatusText.Text = $"翻译完成 · 已填 {applied} 条自然字幕" + (failed == 0 ? "" : $" · {failed} 条失败，可再次点击翻译重试") +
+            StatusText.Text = (replaceExisting ? $"全部重译完成 · 已重译 {applied} 条自然字幕" : $"翻译完成 · 已填 {applied} 条自然字幕") +
+                (failed == 0 ? "" : $" · {failed} 条失败" + (replaceExisting ? "，保留当前译文" : "，可再次点击翻译重试")) +
                 (skipped == 0 ? "" : $" · 跳过 {skipped} 条");
             outcome = StatusText.Text;
             if (failure is not null)
@@ -244,6 +286,10 @@ public partial class MainWindow
             _recognizingSpeech = false;
             _translationJob = null;
             RefreshTranslateAction();
+            if (speechDevice is not null)
+                outcome += $" · 语音识别 {speechDevice}";
+            if (translationDevice is not null)
+                outcome += $" · 字幕翻译 {translationDevice}";
             FinishWorkspaceTask(outcome);
         }
     }
@@ -266,6 +312,27 @@ public partial class MainWindow
             SaveWorkspace(state => state.AsmrMode = SettingsTranslationMode.SelectedIndex == 1);
     }
 
+    private void ChangeSpeechRecognizer(object sender, SelectionChangedEventArgs args)
+    {
+        if (_ready && SettingsSpeechRecognizer.SelectedValue is string recognizer)
+        {
+            SaveWorkspace(state => state.SpeechRecognizer = recognizer);
+            RefreshSpeechModelStatus();
+        }
+    }
+
+    private void ChangeSpeechDevice(object sender, SelectionChangedEventArgs args)
+    {
+        if (_ready && SettingsSpeechDevice.SelectedValue is string device)
+            SaveWorkspace(state => state.SpeechDevice = device);
+    }
+
+    private void ChangeTranslationDevice(object sender, SelectionChangedEventArgs args)
+    {
+        if (_ready && SettingsTranslationDevice.SelectedValue is string device)
+            SaveWorkspace(state => state.TranslationDevice = device);
+    }
+
     private static bool EndsWithContinuation(string original)
     {
         var text = original.TrimEnd();
@@ -274,13 +341,15 @@ public partial class MainWindow
     }
 
 
-    private static IEnumerable<SubtitleData[]> GetNaturalSubtitleBatches(SubtitleData[] subtitles, bool asmr)
+    private static IEnumerable<SubtitleData[]> GetNaturalSubtitleBatches(SubtitleData[] subtitles, bool asmr, bool replaceExisting)
     {
         const int maxBatchSize = 4;
         var batch = new List<SubtitleData>(maxBatchSize);
         foreach (var subtitle in subtitles)
         {
-            bool needsTranslation = SubtitleTranslation.NeedsTranslation(subtitle);
+            bool needsTranslation = replaceExisting
+                ? !string.IsNullOrWhiteSpace(subtitle.Original)
+                : SubtitleTranslation.NeedsTranslation(subtitle);
             bool canExtend = asmr && batch.Count >= maxBatchSize && batch.Count < 6 &&
                 EndsWithContinuation(batch[^1].Original);
             if (batch.Count > 0 && (!needsTranslation || (batch.Count >= maxBatchSize && !canExtend)))
